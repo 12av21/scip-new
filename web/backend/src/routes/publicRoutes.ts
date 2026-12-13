@@ -1,6 +1,5 @@
 import fs from 'node:fs';
 import { Router } from 'express';
-import type { ScipDatabase } from '../db/database.js';
 import type { ScipIntelligenceService } from '../ai/intelligenceService.js';
 import {
   ADMIN_BLOCKS,
@@ -9,7 +8,7 @@ import {
   ADMIN_STATES,
   ADMIN_SUB_DISTRICTS,
 } from '../db/seedData.js';
-import type { PublicTrackReport } from '../models/types.js';
+import type { PublicTrackReport, Report, Incident } from '../models/types.js';
 
 export interface PublicRoutesContext {
   uploadDir?: string;
@@ -18,42 +17,84 @@ export interface PublicRoutesContext {
 }
 
 export function createPublicRoutes(
-  db: ScipDatabase,
+  db: any,
   ai: ScipIntelligenceService,
   ctx: PublicRoutesContext = {}
 ): Router {
   const router = Router();
 
-  router.get('/health', (_req, res) => {
-    const reports = db.listReports();
-    const incidents = db.listIncidents();
+  router.get('/health', async (_req, res) => {
+    if (typeof db.getSchemaVersion === 'function') {
+      const reports = db.listReports();
+      const incidents = db.listIncidents();
+      res.json({
+        status: 'ok',
+        service: 'scip-web-backend',
+        apiVersion: 'v1',
+        environment: ctx.nodeEnv ?? 'development',
+        httpsEnforced: Boolean(ctx.enforceHttps),
+        schemaVersion: db.getSchemaVersion(),
+        storage: 'sqlite-shared-schema',
+        uptimeSec: Math.round(process.uptime()),
+        reportsCount: reports.length,
+        incidentsCount: incidents.length,
+        timestamp: new Date().toISOString(),
+      });
+      return;
+    }
+    let databaseOk = false;
+    try {
+      databaseOk = await db.checkHealth();
+    } catch {
+      databaseOk = false;
+    }
     res.json({
-      status: 'ok',
+      status: databaseOk ? 'ok' : 'error',
       service: 'scip-web-backend',
       apiVersion: 'v1',
       environment: ctx.nodeEnv ?? 'development',
       httpsEnforced: Boolean(ctx.enforceHttps),
-      schemaVersion: db.getSchemaVersion(),
-      storage: 'sqlite-shared-schema',
+      storage: 'postgresql',
       uptimeSec: Math.round(process.uptime()),
-      reportsCount: reports.length,
-      incidentsCount: incidents.length,
+      database: databaseOk ? 'ok' : 'error',
       timestamp: new Date().toISOString(),
     });
   });
 
-  router.get('/ready', (_req, res) => {
+  router.get('/ready', async (_req, res) => {
     try {
-      const schemaVersion = db.getSchemaVersion();
+      if (typeof db.getSchemaVersion === 'function') {
+        const schemaVersion = db.getSchemaVersion();
+        let uploadDirWritable = true;
+        if (ctx.uploadDir) {
+          fs.accessSync(ctx.uploadDir, fs.constants.R_OK | fs.constants.W_OK);
+        }
+        res.json({
+          ready: schemaVersion >= 2 && uploadDirWritable,
+          checks: {
+            database: 'ok',
+            schemaVersion,
+            uploadStorage: uploadDirWritable ? 'ok' : 'error',
+          },
+          timestamp: new Date().toISOString(),
+        });
+        return;
+      }
+      if (!(await db.checkHealth())) {
+        throw new Error('database unavailable');
+      }
+      const versions = await db.getMigrationVersions();
+      const hasAllMigrations = [1, 2, 3, 4, 5].every((v) => versions.some((r: { version: number }) => r.version === v));
       let uploadDirWritable = true;
       if (ctx.uploadDir) {
         fs.accessSync(ctx.uploadDir, fs.constants.R_OK | fs.constants.W_OK);
       }
       res.json({
-        ready: schemaVersion >= 2 && uploadDirWritable,
+        ready: hasAllMigrations && uploadDirWritable,
         checks: {
           database: 'ok',
-          schemaVersion,
+          schemaVersion: versions.length > 0 ? Math.max(...versions.map((r: { version: number }) => r.version)) : null,
+          migrations: hasAllMigrations ? 'complete' : 'incomplete',
           uploadStorage: uploadDirWritable ? 'ok' : 'error',
         },
         timestamp: new Date().toISOString(),
@@ -74,9 +115,9 @@ export function createPublicRoutes(
     const reports = db.listReports();
     const incidents = db.listIncidents();
     const clusters = ai.detectClusters(reports);
-    const resolvedReports = reports.filter((r) => r.status === 'resolved' || r.status === 'closed').length;
-    const activeIncidents = incidents.filter((i) => i.status !== 'resolved' && i.status !== 'dismissed').length;
-    const p1Active = incidents.filter((i) => i.priority === 'P1_CRITICAL' && i.status !== 'resolved' && i.status !== 'dismissed').length;
+    const resolvedReports = reports.filter((r: Report) => r.status === 'resolved' || r.status === 'closed').length;
+    const activeIncidents = incidents.filter((i: Incident) => i.status !== 'resolved' && i.status !== 'dismissed').length;
+    const p1Active = incidents.filter((i: Incident) => i.priority === 'P1_CRITICAL' && i.status !== 'resolved' && i.status !== 'dismissed').length;
 
     res.json({
       totalObservations: reports.length,

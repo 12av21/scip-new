@@ -1,5 +1,4 @@
 import fs from 'node:fs';
-import { hashPassword } from '../security/auth.js';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
@@ -14,6 +13,7 @@ import {
   SEED_REPORTS,
   SEED_USERS,
 } from './seedData.js';
+import { createDemoSeedData } from './demoSeedData.js';
 import type {
   AIAnalysis,
   AiConversation,
@@ -71,12 +71,27 @@ export interface DeletedRecord {
   deletedAt: string;
 }
 
+export interface ScipDatabaseOptions {
+  demoSeed?: boolean;
+  seedSampleData?: boolean;
+}
+
+const DEMO_DATABASE_APPLICATION_ID = 1396916560;
+
 export class ScipDatabase {
   public readonly db: DatabaseSync;
   public readonly dbPath: string;
   private isClosed = false;
 
-  constructor(dbPath: string = process.env.SCIP_DB_PATH || './data/scip_shared.db') {
+  constructor(
+    dbPath: string = process.env.SCIP_DB_PATH || './data/scip_shared.db',
+    options: ScipDatabaseOptions = {}
+  ) {
+    const demoSeed = options.demoSeed ?? false;
+    if (demoSeed) {
+      this.assertSafeDemoDatabasePath(dbPath);
+    }
+
     this.dbPath = dbPath;
     if (dbPath !== ':memory:') {
       const resolved = path.resolve(dbPath);
@@ -88,9 +103,58 @@ export class ScipDatabase {
       this.db.exec('PRAGMA busy_timeout = 5000;');
     }
     this.initSchema();
+    if (demoSeed) {
+      this.markDemoDatabase();
+    }
     this.runMigrations();
-    this.seedIfEmpty();
+    if (options.seedSampleData ?? true) {
+      this.seedIfEmpty();
+    }
+    if (demoSeed) {
+      this.seedDemoData();
+    }
     this.seedLegacyReportAttributions();
+  }
+
+  private assertSafeDemoDatabasePath(dbPath: string): void {
+    const resolved = path.resolve(dbPath);
+    if (
+      !path.isAbsolute(dbPath) ||
+      path.basename(path.dirname(resolved)).toLowerCase() !== 'demo' ||
+      path.basename(resolved).toLowerCase() !== 'scip_demo.sqlite'
+    ) {
+      throw new Error('SCIP_DEMO_SEED requires an absolute ...\\demo\\scip_demo.sqlite path.');
+    }
+
+    if (!fs.existsSync(resolved)) return;
+
+    const existing = new DatabaseSync(resolved, { readOnly: true });
+    try {
+      const marker = existing.prepare('PRAGMA application_id').get() as { application_id: number };
+      if (marker.application_id !== DEMO_DATABASE_APPLICATION_ID) {
+        throw new Error('SCIP_DEMO_SEED refused an existing database not marked as demo.');
+      }
+    } finally {
+      existing.close();
+    }
+  }
+
+  private markDemoDatabase(): void {
+    const marker = this.db.prepare('PRAGMA application_id').get() as { application_id: number };
+    if (marker.application_id !== 0 && marker.application_id !== DEMO_DATABASE_APPLICATION_ID) {
+      throw new Error('SCIP_DEMO_SEED refused a database marked for a different environment.');
+    }
+    this.db.exec(`PRAGMA application_id = ${DEMO_DATABASE_APPLICATION_ID};`);
+  }
+
+  private seedDemoData(): void {
+    const { users, reports } = createDemoSeedData(new Date().toISOString());
+    for (const user of users) {
+      this.upsertUser(user);
+    }
+    for (const report of reports) {
+      this.upsertReport(report);
+    }
   }
 
   private initSchema(): void {
@@ -783,8 +847,7 @@ export class ScipDatabase {
     const userCount = (this.db.prepare('SELECT COUNT(*) as c FROM users').get() as { c: number }).c;
     if (userCount === 0) {
       for (const u of SEED_USERS) {
-        const passwordHash = u.id === 'USR-AUTH-01' ? hashPassword('Authority@123') : null;
-        this.upsertUser(u, passwordHash);
+        this.upsertUser(u);
       }
     }
 

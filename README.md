@@ -42,7 +42,7 @@ SCIP converts citizen-submitted infrastructure, utility, and public safety obser
 ## 5. Tech Stack
 
 - **Web Frontend**: React 19, TypeScript 5.8, Vite 6, Tailwind CSS v4, React Router v7, Lucide Icons
-- **Web Backend**: Node.js 22, Express 4, TypeScript 5.7, Zod v4, Multer v2, Node 22 built-in `node:sqlite` (`DatabaseSync`) + canonical PostgreSQL DDL (`/web/backend/src/db/postgresSchema.sql`)
+- **Web Backend**: Node.js 22, Express 4, TypeScript 5.7, Zod v4, Multer v2, Node 22 built-in `node:sqlite` (`DatabaseSync`); PostgreSQL is not a runtime adapter
 - **Android**: Kotlin, Jetpack Compose, Material 3, Room SQLite, Gradle Kotlin DSL
 
 ## 6. Repository Structure
@@ -82,17 +82,17 @@ npm --prefix web/frontend install
 Copy `/web/backend/.env.example` to `/web/backend/.env` for local configuration:
 
 - `PORT`: Express HTTP port (default `3001`)
-- `SCIP_DB_PATH`: SQLite database file path (default `./data/scip.sqlite`; use `:memory:` in tests)
+- `SCIP_DB_PATH`: SQLite database file path (runtime default `./data/scip_shared.db`; use a separate path for demos and `:memory:` in tests)
 - `SCIP_UPLOAD_DIR`: Local directory for validated photo uploads (default `./data/uploads`)
 - `SCIP_TOKEN_SECRET`: Secret used to sign HMAC-SHA256 Bearer tokens (ephemeral CSPRNG key generated if unset)
-- `SCIP_ADMIN_PASSCODE`: Optional bootstrap passcode for `admin@scip.gov` (when unset, the first-run UI claims admin credentials atomically once via `/api/v1/auth/bootstrap-admin`)
+- `SCIP_ADMIN_PASSCODE`: Optional server-side admin login override; when unset, the first-run UI claims admin credentials atomically once via `/api/v1/auth/bootstrap-admin`
 - `CORS_ORIGIN`: Comma-separated allowed origins (default `http://localhost:5173,http://127.0.0.1:5173`)
 - `GEMINI_API_KEY`: Optional external LLM key (absent in default setup; Decision Support runs deterministically and labels itself as local fallback)
 
 ## 9. Database Architecture & Setup
 
-- **Canonical PostgreSQL DDL**: `/web/backend/src/db/postgresSchema.sql` defines all relational tables (`users`, `departments`, `incidents`, `reports`, `ai_analyses`, `inspections`, `notifications`, `audit_logs`, `data_sources`, `system_settings`, `sync_checkpoints`).
-- **Container / Local Runtime**: Because no PostgreSQL daemon is bundled in this execution environment, `/web/backend/src/db/database.ts` initializes an identical SQL schema on Node 22's built-in `node:sqlite` (`DatabaseSync`) with parameterized queries and seeds canonical parity records automatically on an empty database.
+- **Current runtime**: `/web/backend/src/db/database.ts` uses Node 22's built-in `node:sqlite` (`DatabaseSync`) and owns the SQLite schema/migrations. Empty SQLite files are initialized and seeded with sample records.
+- **PostgreSQL status**: `DATABASE_URL` does not select a runtime adapter. `postgresSchema.sql` is incomplete relative to the 30 SQLite runtime tables, and PostgreSQL migration history/runtime support are not implemented. Do not apply that SQL file to any database or claim PostgreSQL is operational.
 
 ## 10. Backend Startup
 
@@ -166,7 +166,7 @@ npm --prefix web/backend run db:export-pg -- --source ./data/scip_shared.db --ou
 
 ## 19. Deployment Notes
 
-Building `web/frontend` (`npm --prefix web/frontend run build`) allows a single `web/backend` Node process (`npm --prefix web/backend start`) with graceful `SIGTERM`/`SIGINT` shutdown to serve both the SPA and `/api/v1/*` on one origin. For multi-instance production hosting, set `SCIP_TOKEN_SECRET`, `SCIP_ADMIN_PASSCODE`, and `CORS_ORIGIN`, apply `postgresSchema.sql` to a managed PostgreSQL 15+ instance, and verify migrated row counts manually.
+Building `web/frontend` (`npm --prefix web/frontend run build`) allows a single `web/backend` Node process (`npm --prefix web/backend start`) with graceful `SIGTERM`/`SIGINT` shutdown to serve both the SPA and `/api/v1/*` on one origin. The current backend runtime uses SQLite (`node:sqlite`); PostgreSQL is not an operational runtime adapter, and `postgresSchema.sql` must not be applied to a live database. See `docs/SCIP_STAGING_DEPLOYMENT.md` for the separate demo deployment configuration and its ephemeral-storage limitations.
 
 ## 20. Detailed Technical Documentation
 
@@ -188,7 +188,7 @@ Building `web/frontend` (`npm --prefix web/frontend run build`) allows a single 
 
 ## 21. Known Limitations
 
-1. **Runtime Database Engine**: PostgreSQL is not installed in the container runtime; `/web/backend` executes the shared schema via Node 22 built-in `node:sqlite` (WAL mode), while `postgresSchema.sql` and `exportPostgresMigration.ts` prepare the manual migration path.
+1. **Runtime Database Engine**: `/web/backend` executes SQLite via Node 22 built-in `node:sqlite` (WAL mode). PostgreSQL support remains a separate follow-up; the current DDL has only 20 of the 30 SQLite runtime tables and must not be applied to a database.
 2. **Decision Support Narrative Generation**: Without `GEMINI_API_KEY` and external LLM wiring, the Decision Support Agent executes real database tools and produces deterministic structured briefings clearly labeled as local fallback output.
 3. **Android Live Emulator Sync**: `/api/v1/sync/*` passes HTTP contract tests and `ScipSyncClient.kt` compiles into the APK, but live execution inside an Android emulator against the local backend was not performed in this container.
 4. **Coordinate Projection Map**: Web spatial views plot coordinates on an HTML5 `<canvas>` coordinate grid without requiring third-party map API keys or external map tiles.

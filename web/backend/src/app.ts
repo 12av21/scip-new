@@ -16,6 +16,7 @@ import { createAuthMiddleware, createRateLimiter } from './security/auth.js';
 
 export interface CreateAppOptions {
   dbPath?: string;
+  db?: unknown;
   uploadDir?: string;
   frontendDistDir?: string;
   enforceHttps?: boolean;
@@ -67,7 +68,10 @@ export function createScipApp(options: CreateAppOptions = {}) {
   const enforceHttps = options.enforceHttps ?? runtimeConfig.enforceHttps;
   const logLevel = options.logLevel ?? runtimeConfig.logLevel;
 
-  const db = new ScipDatabase(options.dbPath ?? runtimeConfig.dbPath);
+  const db: any = options.db ?? new ScipDatabase(options.dbPath ?? runtimeConfig.dbPath, {
+    demoSeed: runtimeConfig.demoSeedEnabled,
+    seedSampleData: runtimeConfig.nodeEnv !== 'production' || runtimeConfig.demoSeedEnabled,
+  });
   const ai = new ScipIntelligenceService(db);
   ai.ensureFitted(db.listReports());
 

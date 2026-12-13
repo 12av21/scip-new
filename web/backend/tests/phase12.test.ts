@@ -4,9 +4,12 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { createScipApp } from '../src/app.js';
 import { validateRuntimeConfig } from '../src/config/env.js';
+import { HotspotService } from '../src/ai/hotspotService.js';
+import { ScipDatabase } from '../src/db/database.js';
 import {
   createBackupSnapshot,
   pruneExpiredBackups,
@@ -83,6 +86,55 @@ test('Phase 12: production environment validator fails safely without echoing se
   assert.equal(validProd.config.enforceHttps, true);
   assert.equal(validProd.config.hasTokenSecret, true);
   assert.equal(validProd.config.hasAdminPasscode, true);
+  assert.equal(validProd.config.demoSeedEnabled, false);
+  assert.equal(
+    validateRuntimeConfig({ NODE_ENV: 'production', SCIP_DEMO_SEED: 'sometimes' }).valid,
+    false
+  );
+});
+
+test('Phase 7.2: demo seeding is opt-in, idempotent, and refuses unmarked databases', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'scip-demo-seed-'));
+  const demoDir = path.join(tmpDir, 'demo');
+  fs.mkdirSync(demoDir, { recursive: true });
+  const dbPath = path.join(demoDir, 'scip_demo.sqlite');
+
+  try {
+    const seeded = new ScipDatabase(dbPath, { demoSeed: true });
+    const reportCount = seeded.listReports().length;
+    assert.ok(reportCount > 0);
+    const hotspots = new HotspotService().identifyHotspots(seeded.listReports(), {});
+    assert.ok(hotspots.hotspots.length > 0);
+    assert.ok(
+      hotspots.hotspots.some((hotspot) =>
+        hotspot.representativeReportIds.some((id) => id.startsWith('REP-DEMO-HOTSPOT-'))
+      )
+    );
+    seeded.close();
+
+    const repeated = new ScipDatabase(dbPath, { demoSeed: true });
+    assert.equal(repeated.listReports().length, reportCount);
+    repeated.close();
+
+    const unmarkedDir = path.join(tmpDir, 'unmarked', 'demo');
+    fs.mkdirSync(unmarkedDir, { recursive: true });
+    const unmarkedPath = path.join(unmarkedDir, 'scip_demo.sqlite');
+    const raw = new DatabaseSync(unmarkedPath);
+    raw.exec('CREATE TABLE production_records (id TEXT PRIMARY KEY);');
+    raw.close();
+
+    assert.throws(
+      () => new ScipDatabase(unmarkedPath, { demoSeed: true }),
+      /not marked as demo/
+    );
+
+    const noSeedPath = path.join(tmpDir, 'no-seed.sqlite');
+    const noSeed = new ScipDatabase(noSeedPath, { seedSampleData: false });
+    assert.equal(noSeed.listReports().length, 0);
+    noSeed.close();
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
 
 test('Phase 12: HTTPS enforcement rejects plain HTTP API traffic and sets HSTS on HTTPS', async () => {

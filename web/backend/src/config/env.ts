@@ -15,6 +15,7 @@ export interface RuntimeConfig {
   hasAdminPasscode: boolean;
   hasDatabaseUrl: boolean;
   hasGeminiApiKey: boolean;
+  demoSeedEnabled: boolean;
   llmProvider: string;
   llmModel: string;
   llmTimeoutMs: number;
@@ -93,6 +94,12 @@ export function validateRuntimeConfig(
   const dbPath = (env.SCIP_DB_PATH || './data/scip_shared.db').trim();
   const uploadDir = path.resolve((env.SCIP_UPLOAD_DIR || './data/uploads').trim());
   const backupDir = path.resolve((env.SCIP_BACKUP_DIR || './data/backups').trim());
+
+  const rawDemoSeed = env.SCIP_DEMO_SEED?.trim().toLowerCase();
+  if (rawDemoSeed && !['true', 'false', '1', '0', 'yes', 'no'].includes(rawDemoSeed)) {
+    errors.push('SCIP_DEMO_SEED must be a boolean value.');
+  }
+  const demoSeedEnabled = parseBoolean(rawDemoSeed, false);
 
   const rawRetention = env.SCIP_BACKUP_RETENTION_DAYS?.trim();
   const backupRetentionDays = rawRetention ? Number(rawRetention) : 14;
@@ -212,6 +219,7 @@ export function validateRuntimeConfig(
       hasAdminPasscode,
       hasDatabaseUrl,
       hasGeminiApiKey,
+      demoSeedEnabled,
       llmProvider,
       llmModel,
       llmTimeoutMs,

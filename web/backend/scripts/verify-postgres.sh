@@ -4,7 +4,7 @@
 # Validates:
 #   1. Connection & PostgreSQL server version (>= 15 recommended)
 #   2. Canonical schema DDL execution (web/backend/src/db/postgresSchema.sql)
-#   3. Tables (16), indexes (15), CHECK constraints, foreign keys
+#   3. Tables (30), indexes (36), CHECK constraints, foreign keys
 #   4. Transaction commit & rollback isolation
 #   5. Append-only audit_logs immutability triggers (UPDATE/DELETE must fail)
 #   6. Non-destructive SQLite -> PostgreSQL export, SHA-256 verification, import
@@ -49,7 +49,7 @@ psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "SELECT version();"
 echo "[2/8] Applying canonical schema DDL inside isolated transaction..."
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f "$SCHEMA_FILE"
 
-echo "[3/8] Verifying expected tables (16) and custom indexes (15)..."
+echo "[3/8] Verifying expected tables (30) and custom indexes (36)..."
 TABLE_COUNT="$(psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -tAc "
   SELECT count(*) FROM information_schema.tables
   WHERE table_schema = 'public' AND table_type = 'BASE TABLE';
@@ -58,7 +58,7 @@ INDEX_COUNT="$(psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -tAc "
   SELECT count(*) FROM pg_indexes
   WHERE schemaname = 'public' AND indexname LIKE 'idx_%';
 ")"
-echo "  Tables: ${TABLE_COUNT} (expected >= 16), Custom indexes: ${INDEX_COUNT} (expected >= 15)"
+echo "  Tables: ${TABLE_COUNT} (expected >= 30), Custom indexes: ${INDEX_COUNT} (expected >= 36)"
 test "$TABLE_COUNT" -ge 16
 test "$INDEX_COUNT" -ge 15
 

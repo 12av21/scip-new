@@ -2,6 +2,58 @@
 
 > **Important:** Do **not** deploy automatically without explicit sign-off. This document defines the complete staging architecture, configuration, backup/recovery commands, health checks, rollback steps, and monitoring checklist for controlled staging rollout.
 
+> **Phase 7.2 demo note:** The self-managed persistent-storage runbook below is not the Render free-service configuration. For the temporary Cloudflare Pages + Render demo, follow the SQLite-only settings in Section 0. Render free-service storage is ephemeral; records can disappear after restarts, deploys, or instance replacement.
+
+## 0. Emergency Demo Profile — Cloudflare Pages + Render
+
+These are the repository settings required for a demo deployment; the deployed service names and public URLs must be taken from the actual provider dashboards. They are not recorded in this repository, so do not substitute guessed URLs.
+
+### Render backend service
+
+| Setting | Required value |
+| :--- | :--- |
+| Service root directory | `web/backend` |
+| Runtime | Node.js `22.13.0` or newer in the Node 22 line (the manifest enforces `>=22.13.0 <23`; verified locally with Node `22.19.0`) |
+| Build command | `npm run build` |
+| Start command | `npm start` (`node dist/index.js`) |
+| Bind address | `0.0.0.0` (default; `PORT` is read from Render's environment) |
+| `NODE_ENV` | `production` |
+| `SCIP_DB_PATH` | `/tmp/scip-demo/demo/scip_demo.sqlite` |
+| `SCIP_DEMO_SEED` | `true` (required to seed production demo data; fails closed unless path is an absolute `...\demo\scip_demo.sqlite`) |
+| `SCIP_UPLOAD_DIR` | `/tmp/scip-demo/uploads` |
+| `SCIP_ENFORCE_HTTPS` | `true` |
+| `SCIP_TOKEN_SECRET` | Inject a generated random secret of at least 32 characters through Render's secret environment settings |
+| `CORS_ORIGIN` | The exact HTTPS origin of the deployed Pages site, with no path or trailing slash |
+| `SCIP_ADMIN_PASSCODE` | Leave unset for the first-run browser admin claim flow |
+| `DATABASE_URL` | Do not configure for this SQLite demo; it is not used by the runtime |
+
+`ScipDatabase` completes schema initialization and all SQLite migrations synchronously before `index.ts` starts listening. Readiness is served at `/api/v1/ready`; health is at `/api/v1/health`. Keep the Render service at one instance when using SQLite.
+
+The configured `/tmp` paths are explicitly demo-only and ephemeral. Do not copy production data into them, and do not expect demo records or uploaded evidence to survive a restart, redeploy, or instance replacement. Set `SCIP_DEMO_SEED=true` only when provisioning a new dedicated demo database. The application rejects other paths and existing SQLite files without its demo marker; seeding remains idempotent for a marked demo database. The setting is off by default, including in production. To preserve data across service restarts, use a single-instance Render service with a supported persistent disk mounted at a dedicated path and set `SCIP_DB_PATH` (and `SCIP_UPLOAD_DIR`) there; verify disk availability for the selected plan. PostgreSQL is not a supported persistence shortcut in this build.
+
+### Cloudflare Pages frontend
+
+| Setting | Required value |
+| :--- | :--- |
+| Git repository | `12av21/scip-new` |
+| Production branch | `main` |
+| Root directory | `web/frontend` |
+| Build command | `npm run build` |
+| Build output directory | `dist` |
+| `VITE_API_BASE_URL` | `https://<actual-render-host>/api/v1` |
+
+`VITE_API_BASE_URL` is public application configuration, not a secret. Set it before the Pages build: without it, `src/lib/api.ts` uses same-origin `/api/v1`, which will not reach a separate Render service. Set backend `CORS_ORIGIN` to the exact Pages origin used by the published site. Keep the Pages project configured as a static Pages site: do not use `npx wrangler deploy`. `web/frontend/public/_redirects` already contains the SPA fallback needed for direct route refreshes.
+
+### Safe account setup
+
+1. Use only the newly provisioned demo SQLite path above; never seed the repository's existing database or a production database.
+2. Open the deployed site's `/login`. On a fresh database, use the built-in one-time administrator claim flow and choose a unique password in the browser. Seeded users have no default passwords.
+3. While signed in as administrator, create officer and analyst demo accounts using fictional names/emails and unique passwords. Register citizen accounts through the citizen sign-up UI.
+4. Keep passwords and token secrets in the browser session or provider/server-side secret controls. Never add them to frontend source, `VITE_*` secrets, screenshots, tickets, or documentation.
+5. Verify `/api/v1/ready` returns 200 after startup. Treat the demo database and uploads as disposable.
+
+If `SCIP_DB_PATH` is omitted, the runtime uses `./data/scip_shared.db`; do not rely on that default for this demo.
+
 ---
 
 ## 1. Deployment Architecture
@@ -21,7 +73,7 @@
 ```
 
 - **Single-Origin Hosting:** Compiling `web/frontend` (`dist/`) allows a single Node 22 Express process to serve the SPA, `/api/v1/*`, and `/uploads/*` on one origin.
-- **Database Mode:** Single-node staging uses Node 22's built-in `node:sqlite` (`DatabaseSync`) with WAL mode, `PRAGMA foreign_keys = ON`, `busy_timeout = 5000`, and schema v2. Multi-node production requires running PostgreSQL 15+ and implementing a runtime `pg` adapter after executing `web/backend/scripts/verify-postgres.sh`.
+- **Database Mode:** The current runtime uses Node 22's built-in `node:sqlite` (`DatabaseSync`) with WAL mode and the SQLite migration system. PostgreSQL is not operational: the current PostgreSQL DDL defines only 20 of the 30 SQLite runtime tables, migration history is not implemented by the runtime, and there is no PostgreSQL adapter. Do not apply `postgresSchema.sql` to any database. PostgreSQL is a separate follow-up.
 
 ---
 
@@ -69,7 +121,6 @@ Copy `/web/backend/.env.example` into your secret manager or root-owned `/etc/sc
 | `SCIP_BACKUP_RETENTION_DAYS` | Optional | `14` | Integer `1..3650` |
 | `SCIP_ENFORCE_HTTPS` | Recommended | `true` | Defaults to `true` when `NODE_ENV=production` |
 | `SCIP_LOG_LEVEL` | Optional | `info` | `info` \| `error` \| `silent` (JSON logs; never logs tokens/bodies) |
-| `DATABASE_URL` | Optional | `postgresql://...` | Used by `verify-postgres.sh` during external PostgreSQL validation |
 | `GEMINI_API_KEY` | Optional | Empty by default | Decision Support runs deterministic local fallback when unset |
 
 Startup **fails closed (exit code 1)** if required staging secrets or CORS rules are missing or invalid.
@@ -86,12 +137,7 @@ sudo chown -R scip:scip /var/lib/scip /var/backups/scip
 sudo chmod 750 /var/lib/scip /var/lib/scip/data /var/lib/scip/uploads /var/backups/scip
 ```
 
-### Optional Isolated PostgreSQL Verification (Staging Host with PG 15+)
-```bash
-# Point ONLY at an empty isolated test database — never production
-DATABASE_URL="postgresql://scip_test@127.0.0.1:5432/scip_verify" \
-  npm --prefix web/backend run db:verify-pg
-```
+PostgreSQL verification is intentionally omitted: the current schema is incomplete and the verification script applies it. Do not configure `DATABASE_URL` or run `db:verify-pg` for this SQLite deployment profile.
 
 ---
 
@@ -170,9 +216,9 @@ Run against the isolated staging instance (never production):
 npm install --no-save @playwright/test
 npx playwright install chromium
 SCIP_E2E_BASE_URL="https://staging.scip.example.gov" \
-SCIP_E2E_ADMIN_PASS="<staging-admin-password>" \
   npx playwright test -c web/e2e/playwright.config.ts
 ```
+Inject any required E2E account password through a local or CI secret store; never commit it or put it in this runbook.
 Runs across both **Desktop (`1280x720`)** and **Mobile (`390x844`)** viewports.
 
 ---

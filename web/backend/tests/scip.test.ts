@@ -67,6 +67,20 @@ describe('SCIP Web Platform Integration & Contract Suite', () => {
     fs.rmSync(tempUploadDir, { recursive: true, force: true });
   });
 
+  it('does not assign a default password to seeded accounts', () => {
+    for (const email of [
+      'citizen.jane@scip.gov',
+      'citizen.rahul@scip.gov',
+      'officer.sharma@scip.gov',
+      'dept.patel@scip.gov',
+      'analyst.rao@scip.gov',
+      'director@scip.gov',
+      'admin@scip.gov',
+    ]) {
+      assert.equal(appDb.getUserByEmail(email)?.passwordHash, null, `${email} must require explicit credential setup`);
+    }
+  });
+
   it('serves health check, public overview, and privacy-safe public tracking without PII', async () => {
     const health = await apiJson('/health');
     assert.equal(health.status, 200);

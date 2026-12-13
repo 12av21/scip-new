@@ -1,5 +1,6 @@
--- Canonical SCIP PostgreSQL-compatible Shared Schema (v2 — Phase 10 parity)
+-- Canonical SCIP PostgreSQL-compatible Shared Schema (v5 parity)
 -- Matches web/backend/src/db/database.ts SQLite runtime and Android Room v1 entities.
+-- Contains all 30 required tables (schema_migrations + 29 application tables).
 -- Apply manually against a real PostgreSQL 15+ database using psql:
 --   psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f web/backend/src/db/postgresSchema.sql
 
@@ -292,3 +293,159 @@ CREATE TABLE IF NOT EXISTS official_responses (
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_official_responses_report ON official_responses(report_id, approved_at DESC);
+
+-- Phase 3/4 additions: department performance intelligence, history tables
+CREATE TABLE IF NOT EXISTS priority_assessments (
+  id TEXT PRIMARY KEY,
+  report_id TEXT NOT NULL REFERENCES reports(id) ON DELETE CASCADE,
+  priority TEXT NOT NULL,
+  severity TEXT NOT NULL,
+  urgency TEXT NOT NULL,
+  confidence REAL NOT NULL,
+  factors_json TEXT NOT NULL,
+  evidence_json TEXT NOT NULL,
+  explanation TEXT NOT NULL,
+  recommended_action TEXT NOT NULL,
+  assessment_version TEXT NOT NULL,
+  processing_status TEXT NOT NULL,
+  review_status TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS officer_decisions (
+  id TEXT PRIMARY KEY,
+  report_id TEXT NOT NULL REFERENCES reports(id) ON DELETE CASCADE,
+  officer_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  decision_type TEXT NOT NULL CHECK (decision_type IN ('accepted', 'overridden')),
+  ai_assessment_id TEXT REFERENCES priority_assessments(id) ON DELETE SET NULL,
+  ai_recommended_priority TEXT,
+  operational_priority TEXT NOT NULL CHECK (operational_priority IN ('P0', 'P1', 'P2', 'P3')),
+  override_reason TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_officer_decisions_report_id ON officer_decisions(report_id);
+CREATE INDEX IF NOT EXISTS idx_officer_decisions_officer_id ON officer_decisions(officer_id);
+CREATE INDEX IF NOT EXISTS idx_officer_decisions_report_created ON officer_decisions(report_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS department_category_mappings (
+  category_name TEXT PRIMARY KEY,
+  department_id TEXT NOT NULL REFERENCES departments(id) ON DELETE RESTRICT,
+  source TEXT NOT NULL DEFAULT 'canonical',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  updated_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+  active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0,1)),
+  effective_from TEXT,
+  effective_to TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_department_category_mappings_department ON department_category_mappings(department_id);
+CREATE INDEX IF NOT EXISTS idx_department_category_mappings_active ON department_category_mappings(active, effective_from, effective_to);
+
+CREATE TABLE IF NOT EXISTS report_department_attributions (
+  report_id TEXT PRIMARY KEY REFERENCES reports(id) ON DELETE CASCADE,
+  department_id TEXT NOT NULL REFERENCES departments(id) ON DELETE RESTRICT,
+  source TEXT NOT NULL CHECK (source IN ('legacy_unknown','category_mapping','manual')),
+  migration_derived INTEGER NOT NULL DEFAULT 0 CHECK (migration_derived IN (0,1)),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  CHECK (migration_derived = 0 OR source = 'legacy_unknown')
+);
+CREATE INDEX IF NOT EXISTS idx_report_department_attributions_department ON report_department_attributions(department_id, report_id);
+
+CREATE TABLE IF NOT EXISTS lifecycle_events (
+  id TEXT PRIMARY KEY,
+  entity_type TEXT NOT NULL CHECK (entity_type IN ('report','incident')),
+  entity_id TEXT NOT NULL,
+  event_type TEXT NOT NULL CHECK (length(event_type) BETWEEN 1 AND 64),
+  from_status TEXT,
+  to_status TEXT,
+  department_id TEXT REFERENCES departments(id) ON DELETE SET NULL,
+  actor_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  actor_role TEXT,
+  is_human INTEGER NOT NULL DEFAULT 0 CHECK (is_human IN (0,1)),
+  event_at TEXT NOT NULL,
+  metadata_json TEXT NOT NULL DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS idx_lifecycle_events_entity_time ON lifecycle_events(entity_type, entity_id, event_at);
+CREATE INDEX IF NOT EXISTS idx_lifecycle_events_department_time ON lifecycle_events(department_id, event_at);
+CREATE INDEX IF NOT EXISTS idx_lifecycle_events_type_time ON lifecycle_events(event_type, event_at);
+
+CREATE TABLE IF NOT EXISTS assignment_history (
+  id TEXT PRIMARY KEY,
+  incident_id TEXT NOT NULL REFERENCES incidents(id) ON DELETE CASCADE,
+  assignment_type TEXT NOT NULL CHECK (assignment_type IN ('department','officer')),
+  from_assignee_id TEXT,
+  to_assignee_id TEXT,
+  actor_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  assigned_at TEXT NOT NULL,
+  reason TEXT,
+  CHECK (from_assignee_id IS NULL OR length(from_assignee_id) > 0),
+  CHECK (to_assignee_id IS NULL OR length(to_assignee_id) > 0),
+  CHECK (from_assignee_id IS NULL OR to_assignee_id IS NULL OR from_assignee_id <> to_assignee_id)
+);
+CREATE INDEX IF NOT EXISTS idx_assignment_history_incident_time ON assignment_history(incident_id, assigned_at);
+CREATE INDEX IF NOT EXISTS idx_assignment_history_assignee_time ON assignment_history(assignment_type, to_assignee_id, assigned_at);
+
+CREATE TABLE IF NOT EXISTS sla_configs (
+  id TEXT PRIMARY KEY,
+  department_id TEXT NOT NULL REFERENCES departments(id) ON DELETE CASCADE,
+  category_name TEXT REFERENCES department_category_mappings(category_name) ON DELETE RESTRICT,
+  scope_key TEXT NOT NULL UNIQUE,
+  response_target_hours REAL NOT NULL CHECK (response_target_hours > 0),
+  resolution_target_hours REAL NOT NULL CHECK (resolution_target_hours > 0),
+  enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0,1)),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  updated_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+  time_basis TEXT NOT NULL DEFAULT 'calendar_hours',
+  effective_from TEXT,
+  effective_to TEXT,
+  version INTEGER NOT NULL DEFAULT 1
+);
+CREATE INDEX IF NOT EXISTS idx_sla_configs_department_enabled ON sla_configs(department_id, enabled);
+CREATE INDEX IF NOT EXISTS idx_sla_configs_effective ON sla_configs(department_id, enabled, effective_from, effective_to);
+
+CREATE TABLE IF NOT EXISTS department_category_mapping_history (
+  id TEXT PRIMARY KEY,
+  category_name TEXT NOT NULL,
+  previous_department_id TEXT,
+  new_department_id TEXT NOT NULL,
+  active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0,1)),
+  effective_from TEXT NOT NULL,
+  effective_to TEXT,
+  actor_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  changed_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_department_mapping_history_category ON department_category_mapping_history(category_name, changed_at);
+
+CREATE TABLE IF NOT EXISTS report_department_attribution_history (
+  id TEXT PRIMARY KEY,
+  report_id TEXT NOT NULL REFERENCES reports(id) ON DELETE CASCADE,
+  previous_department_id TEXT,
+  new_department_id TEXT,
+  source TEXT NOT NULL,
+  migration_derived INTEGER NOT NULL DEFAULT 0,
+  actor_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  changed_at TEXT NOT NULL,
+  reason TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_report_attribution_history_report ON report_department_attribution_history(report_id, changed_at);
+
+CREATE TABLE IF NOT EXISTS first_human_responses (
+  entity_type TEXT NOT NULL CHECK (entity_type IN ('report','incident')),
+  entity_id TEXT NOT NULL,
+  lifecycle_event_id TEXT NOT NULL REFERENCES lifecycle_events(id) ON DELETE RESTRICT,
+  responder_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  department_id TEXT REFERENCES departments(id) ON DELETE SET NULL,
+  responded_at TEXT NOT NULL,
+  PRIMARY KEY (entity_type, entity_id)
+);
+CREATE INDEX IF NOT EXISTS idx_first_human_responses_department ON first_human_responses(department_id, responded_at);
+
+-- Record applied migrations (fresh-install schema)
+INSERT INTO schema_migrations (version, name, applied_at) VALUES
+  (1, 'initial_shared_schema', '2026-01-01T00:00:00Z'),
+  (2, 'phase10_sync_idempotency_tombstones_token_revocation', '2026-01-01T00:00:00Z'),
+  (3, 'department_performance_intelligence', '2026-01-01T00:00:00Z'),
+  (4, 'department_performance_history_and_effective_dates', '2026-01-01T00:00:00Z'),
+  (5, 'ai_conversations_and_citizen_responses', '2026-01-01T00:00:00Z');
