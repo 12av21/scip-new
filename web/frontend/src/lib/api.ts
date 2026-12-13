@@ -6,6 +6,8 @@ export class ApiError extends Error {
   }
 }
 
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? '/api/v1';
+
 let inMemoryToken: string | null = null;
 let onUnauthorizedCallback: (() => void) | null = null;
 
@@ -30,9 +32,10 @@ export async function apiRequest<T>(path: string, init: RequestInit = {}): Promi
     headers.set('Authorization', `Bearer ${inMemoryToken}`);
   }
 
+  const url = `${API_BASE_URL}${path}`;
   let response: Response;
   try {
-    response = await fetch(`/api/v1${path}`, { ...init, headers });
+    response = await fetch(url, { ...init, headers });
   } catch {
     throw new ApiError(0, 'Network connection failed. Verify backend server availability.');
   }

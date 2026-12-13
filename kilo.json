@@ -1,0 +1,13 @@
+{
+  "$schema": "https://app.kilo.ai/config.json",
+  "mcp": {
+    "Neon": {
+      "type": "remote",
+      "url": "https://mcp.neon.tech/mcp?category=branches&category=schema&category=querying&category=docs&projectId=orange-sky-81582827",
+      "enabled": true
+    }
+  },
+  "permission": {
+    "Neon_*": "ask"
+  }
+}
