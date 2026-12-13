@@ -13,6 +13,7 @@ import { TfIdfVectorizer } from '../src/ai/tfidf.js';
 import { createScipApp } from '../src/app.js';
 import { ScipDatabase } from '../src/db/database.js';
 import { exportSqliteToPostgresSql } from '../src/db/exportPostgresMigration.js';
+import { SqliteScipStore } from '../src/db/sqliteStore.js';
 import { ADMIN_LOCALITIES, SEED_REPORTS } from '../src/db/seedData.js';
 import type { Incident, Report } from '../src/models/types.js';
 import { escapeCsvCell, isSafeUploadUrl } from '../src/security/auth.js';
@@ -22,7 +23,7 @@ let baseUrl = '';
 let tempDir = '';
 let dbFilePath = '';
 let uploadDir = '';
-let appDb: ScipDatabase;
+let appDb: SqliteScipStore;
 
 let adminToken = '';
 let citizenAToken = '';
@@ -53,10 +54,10 @@ async function api<T = any>(
   return { status: res.status, headers: res.headers, data: data as T };
 }
 
-function assignReportToOfficer(reportId: string): void {
-  const report = appDb.getReportById(reportId);
-  const officer = appDb.getUserByEmail('off.p10@scip.gov');
-  const template = appDb.listIncidents()[0];
+async function assignReportToOfficer(reportId: string): Promise<void> {
+  const report = await appDb.getReportById(reportId);
+  const officer = await appDb.getUserByEmail('off.p10@scip.gov');
+  const template = (await appDb.listIncidents())[0];
   assert.ok(report && officer && template && officer.departmentId);
   const now = new Date().toISOString();
   const incident: Incident = {
@@ -80,9 +81,9 @@ function assignReportToOfficer(reportId: string): void {
     createdAt: now,
     updatedAt: now,
   };
-  appDb.withTransaction(() => {
-    appDb.upsertIncident(incident);
-    appDb.upsertReport({ ...report, incidentId: incident.id, updatedAt: now });
+  await appDb.withTransaction(async () => {
+    await appDb.upsertIncident(incident);
+    await appDb.upsertReport({ ...report, incidentId: incident.id, updatedAt: now });
   });
 }
 
@@ -93,12 +94,12 @@ describe('SCIP Phase 10 — Sync, Database, Security & AI Verification Suite', (
     dbFilePath = path.join(tempDir, 'scip_phase10.db');
     uploadDir = path.join(tempDir, 'uploads');
 
-    const created = createScipApp({
-      dbPath: dbFilePath,
+    appDb = new SqliteScipStore(dbFilePath);
+    const created = await createScipApp({
+      store: appDb,
       uploadDir,
       frontendDistDir: path.resolve('../frontend/dist'),
     });
-    appDb = created.db;
 
     await new Promise<void>((resolve) => {
       server = created.app.listen(0, '127.0.0.1', () => {
@@ -155,7 +156,7 @@ describe('SCIP Phase 10 — Sync, Database, Security & AI Verification Suite', (
 
   after(async () => {
     await new Promise<void>((resolve) => server.close(() => resolve()));
-    appDb.close();
+    await appDb.close();
     fs.rmSync(tempDir, { recursive: true, force: true });
   });
 
@@ -235,7 +236,7 @@ describe('SCIP Phase 10 — Sync, Database, Security & AI Verification Suite', (
     const pushRetry = await api('/sync/push', { method: 'POST', token: citizenAToken, body: pushPayload });
     assert.equal(pushRetry.status, 200);
     assert.equal(pushRetry.data.replayed, true);
-    assert.equal(appDb.listReports().filter((r) => r.id === 'REP-MOB-1001').length, 1);
+    assert.equal((await appDb.listReports()).filter((r) => r.id === 'REP-MOB-1001').length, 1);
 
     // Stale clientUpdatedAt triggers server-authoritative conflict detection
     const stalePush = await api('/sync/push', {
@@ -310,7 +311,7 @@ describe('SCIP Phase 10 — Sync, Database, Security & AI Verification Suite', (
       },
     });
     assert.equal(adminSync.status, 200);
-    assert.equal(appDb.getReportById('REP-MOB-1001')?.citizenId, citizenAId);
+    assert.equal((await appDb.getReportById('REP-MOB-1001'))?.citizenId, citizenAId);
 
     // Record cursor before withdrawal
     const pullBefore = await api('/sync/pull?deviceId=android-emu-pixel8', { token: citizenAToken });
@@ -349,14 +350,14 @@ describe('SCIP Phase 10 — Sync, Database, Security & AI Verification Suite', (
   // 2. Database Production Readiness & PostgreSQL Export Verification
   // -------------------------------------------------------------------------
   it('database: WAL mode, FK integrity, indexes, transaction rollback, audit immutability, backup/restore & PG export', async () => {
-    const journal = appDb.db.prepare('PRAGMA journal_mode').get() as { journal_mode: string };
+    const journal = appDb.sqlite.db.prepare('PRAGMA journal_mode').get() as { journal_mode: string };
     assert.equal(journal.journal_mode.toLowerCase(), 'wal');
-    assert.equal(appDb.getSchemaVersion(), 5);
-    assert.deepEqual(appDb.getForeignKeyViolations(), []);
+    assert.equal(await appDb.getSchemaVersion(), 5);
+    assert.deepEqual(appDb.sqlite.getForeignKeyViolations(), []);
 
     // Verify indexes exist
     const indexes = (
-      appDb.db.prepare("SELECT name FROM sqlite_master WHERE type='index' AND name LIKE 'idx_%'").all() as {
+      appDb.sqlite.db.prepare("SELECT name FROM sqlite_master WHERE type='index' AND name LIKE 'idx_%'").all() as {
         name: string;
       }[]
     ).map((r) => r.name);
@@ -365,10 +366,10 @@ describe('SCIP Phase 10 — Sync, Database, Security & AI Verification Suite', (
     assert.ok(indexes.includes('idx_audit_logs_timestamp'));
 
     // Transaction rollback leaves zero partial writes
-    const countBefore = appDb.listDepartments().length;
-    assert.throws(() => {
-      appDb.withTransaction(() => {
-        appDb.upsertDepartment({
+    const countBefore = (await appDb.listDepartments()).length;
+    await assert.rejects(async () => {
+      await appDb.withTransaction(async () => {
+        await appDb.upsertDepartment({
           id: 'DEP-ROLLBACK',
           code: 'RBLK',
           name: 'Temp Dept',
@@ -383,20 +384,20 @@ describe('SCIP Phase 10 — Sync, Database, Security & AI Verification Suite', (
         throw new Error('simulated crash');
       });
     });
-    assert.equal(appDb.listDepartments().length, countBefore);
+    assert.equal((await appDb.listDepartments()).length, countBefore);
 
     // Append-only audit_logs immutability triggers block UPDATE & DELETE
     assert.throws(() => {
-      appDb.db.prepare("UPDATE audit_logs SET details = 'tampered' WHERE id = 'AUD-001'").run();
+      appDb.sqlite.db.prepare("UPDATE audit_logs SET details = 'tampered' WHERE id = 'AUD-001'").run();
     }, /immutable/i);
     assert.throws(() => {
-      appDb.db.prepare("DELETE FROM audit_logs WHERE id = 'AUD-001'").run();
+      appDb.sqlite.db.prepare("DELETE FROM audit_logs WHERE id = 'AUD-001'").run();
     }, /immutable/i);
 
     // Online backup via VACUUM INTO + restore verification
     const backupPath = path.join(tempDir, 'backup_copy.db');
-    const sourceCounts = appDb.getTableCounts();
-    appDb.backupTo(backupPath);
+    const sourceCounts = await appDb.getTableCounts();
+    appDb.sqlite.backupTo(backupPath);
     const restored = new ScipDatabase(backupPath);
     try {
       assert.deepEqual(restored.getTableCounts(), sourceCounts);
@@ -460,9 +461,9 @@ describe('SCIP Phase 10 — Sync, Database, Security & AI Verification Suite', (
   // -------------------------------------------------------------------------
   it('security: blocks cross-dept inspection verify, dept reassignment, CSV injection, image URL injection, token replay & self-lockout', async () => {
     // 3a. Cross-department inspection verification bypass blocked
-    const waterIncident = appDb.getIncidentById('INC-2026-001')!;
-    const waterDepartment = appDb.listDepartments().find((department) => department.id === 'DEP-WTR')!;
-    appDb.upsertIncident({
+    const waterIncident = (await appDb.getIncidentById('INC-2026-001'))!;
+    const waterDepartment = (await appDb.listDepartments()).find((department) => department.id === 'DEP-WTR')!;
+    await appDb.upsertIncident({
       ...waterIncident,
       assignedDepartmentId: waterDepartment.id,
       assignedDepartmentName: waterDepartment.name,
@@ -568,7 +569,7 @@ describe('SCIP Phase 10 — Sync, Database, Security & AI Verification Suite', (
     // 3f. SQL injection in search query safely handled
     const sqli = await api("/reports?search=' OR '1'='1; DROP TABLE reports;--", { token: adminToken });
     assert.equal(sqli.status, 200);
-    assert.ok(appDb.listReports().length >= 14);
+    assert.ok((await appDb.listReports()).length >= 14);
 
     // 3g. CORS blocks disallowed origin
     const corsRes = await api('/health', { headers: { Origin: 'https://untrusted.example.com' } });
@@ -828,7 +829,7 @@ describe('SCIP Phase 10 — Sync, Database, Security & AI Verification Suite', (
     });
     assert.equal(reportRes.status, 201);
     const reportId = reportRes.data.report.id;
-    assignReportToOfficer(reportId);
+    await assignReportToOfficer(reportId);
 
     // Generate AI assessment
     const assessRes = await api(`/reports/${reportId}/priority/assess`, {
@@ -945,7 +946,7 @@ describe('SCIP Phase 10 — Sync, Database, Security & AI Verification Suite', (
     assert.equal(reportRes.status, 201);
     const reportId = reportRes.data.report.id;
 
-    assignReportToOfficer(reportId);
+    await assignReportToOfficer(reportId);
     await api(`/reports/${reportId}/priority/assess`, { method: 'POST', token: officerToken });
 
     const overrideRes = await api(`/officer/reports/${reportId}/decision/override`, {
@@ -992,7 +993,7 @@ describe('SCIP Phase 10 — Sync, Database, Security & AI Verification Suite', (
     assert.equal(reportRes.status, 201);
     const reportId = reportRes.data.report.id;
 
-    assignReportToOfficer(reportId);
+    await assignReportToOfficer(reportId);
     const acceptRes = await api(`/officer/reports/${reportId}/decision/accept`, {
       method: 'POST',
       token: officerToken,

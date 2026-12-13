@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { LocateFixed, Sparkles, Upload, X } from 'lucide-react';
-import { apiRequest } from '../lib/api';
+import { apiRequest, resolveMediaUrl } from '../lib/api';
 import {
   REPORT_CATEGORIES,
   type GeographyData,
@@ -486,7 +486,7 @@ export function NewReportWizardPage() {
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 {uploadedUrls.map((url) => (
                   <div key={url} className="relative rounded-md border border-slate-200 overflow-hidden bg-slate-100 aspect-square">
-                    <img src={url} alt="Uploaded evidence" className="w-full h-full object-cover" />
+                    <img src={resolveMediaUrl(url)} alt="Uploaded evidence" className="w-full h-full object-cover" />
                     <button
                       type="button"
                       aria-label="Remove attachment"

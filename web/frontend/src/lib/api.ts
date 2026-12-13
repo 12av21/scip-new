@@ -6,7 +6,39 @@ export class ApiError extends Error {
   }
 }
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? '/api/v1';
+export function resolveApiBaseUrl(raw?: string): string {
+  const trimmed = (raw ?? '').trim().replace(/\/+$/, '');
+  if (!trimmed) return '/api/v1';
+  if (trimmed.endsWith('/api/v1')) return trimmed;
+  if (/^https?:\/\//i.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.pathname === '' || parsed.pathname === '/') {
+        return `${trimmed}/api/v1`;
+      }
+    } catch {
+      return trimmed;
+    }
+  }
+  return trimmed;
+}
+
+const API_BASE_URL = resolveApiBaseUrl(import.meta.env.VITE_API_BASE_URL);
+
+export function resolveMediaUrl(pathOrUrl: string): string {
+  if (!pathOrUrl || /^https?:\/\//i.test(pathOrUrl)) {
+    return pathOrUrl;
+  }
+  if (/^https?:\/\//i.test(API_BASE_URL)) {
+    try {
+      const origin = new URL(API_BASE_URL).origin;
+      return pathOrUrl.startsWith('/') ? `${origin}${pathOrUrl}` : `${origin}/${pathOrUrl}`;
+    } catch {
+      return pathOrUrl;
+    }
+  }
+  return pathOrUrl;
+}
 
 let inMemoryToken: string | null = null;
 let onUnauthorizedCallback: (() => void) | null = null;

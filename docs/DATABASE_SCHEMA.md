@@ -4,10 +4,10 @@
 
 SCIP maintains one canonical relational schema mirroring the Android Room entities (`ReportEntity`, `IncidentEntity`, `InspectionEntity`, `NotificationEntity`, `AuditLogEntity`, and Administrative Geography hierarchy) plus server-only operational tables (`users`, `departments`, `ai_analyses`, `data_sources`, `system_settings`, `sync_checkpoints`).
 
-## SQLite Runtime and PostgreSQL Follow-up
+## Canonical PostgreSQL DDL vs. Container SQLite Runtime
 
-- **Executed SQLite Runtime**: `/web/backend/src/db/database.ts` owns the current Node 22 `node:sqlite` (`DatabaseSync`) schema, migrations, foreign keys, and parameterized queries.
-- **PostgreSQL is not operational**: `DATABASE_URL` does not select a runtime adapter. `postgresSchema.sql` defines only 20 of the 30 SQLite runtime tables and does not provide complete migration history. Do not apply it to any database. PostgreSQL requires a separate adapter and migration-parity implementation.
+- **Target PostgreSQL Schema**: `/web/backend/src/db/postgresSchema.sql` contains PostgreSQL DDL using `TEXT`, `INTEGER`, `DOUBLE PRECISION`, `BOOLEAN`, and `JSONB` columns with foreign-key cascades and indexes.
+- **Executed SQLite Runtime**: Because PostgreSQL is not installed in the execution container, `/web/backend/src/db/database.ts` runs the equivalent relational DDL on Node 22 built-in `node:sqlite` (`DatabaseSync`) with foreign keys (`PRAGMA foreign_keys = ON`) and parameterized `.prepare()` statements.
 
 ## Core Tables
 

@@ -1,7 +1,15 @@
 import crypto from 'node:crypto';
-import type { NextFunction, Request, Response } from 'express';
-import type { ScipDatabase } from '../db/database.js';
+import type { NextFunction, Request, RequestHandler, Response } from 'express';
+import type { ScipStore } from '../db/store.js';
 import type { User, UserRole } from '../models/types.js';
+
+export function asyncHandler<TReq extends Request = AuthenticatedRequest>(
+  fn: (req: TReq, res: Response, next: NextFunction) => unknown
+): RequestHandler {
+  return (req, res, next) => {
+    Promise.resolve(fn(req as TReq, res, next)).catch(next);
+  };
+}
 
 const EPHEMERAL_FALLBACK_SECRET = crypto.randomBytes(32).toString('hex');
 const TOKEN_TTL_MS = 12 * 60 * 60 * 1000;
@@ -114,39 +122,45 @@ export function verifyAuthToken(token: string): TokenPayload | null {
   }
 }
 
-export function createAuthMiddleware(db: ScipDatabase) {
-  function extractAuth(req: Request): { user: User; payload: TokenPayload } | null {
+export function createAuthMiddleware(db: ScipStore) {
+  async function extractAuth(req: Request): Promise<{ user: User; payload: TokenPayload } | null> {
     const authHeader = req.headers.authorization;
     if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
     const token = authHeader.slice(7).trim();
     if (!token) return null;
     const payload = verifyAuthToken(token);
     if (!payload) return null;
-    if (db.isTokenRevoked(payload.nonce)) return null;
-    const dbUser = db.getUserById(payload.sub);
+    if (await db.isTokenRevoked(payload.nonce)) return null;
+    const dbUser = await db.getUserById(payload.sub);
     if (!dbUser || dbUser.status !== 'active') return null;
     if (dbUser.tokenNotBeforeMs > 0 && payload.iat < dbUser.tokenNotBeforeMs) return null;
     return { user: db.stripAuth(dbUser), payload };
   }
 
   function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
-    const auth = extractAuth(req);
-    if (!auth) {
-      res.status(401).json({ error: 'Authentication required. Provide a valid Bearer token.' });
-      return;
-    }
-    req.user = auth.user;
-    req.tokenPayload = auth.payload;
-    next();
+    extractAuth(req)
+      .then((auth) => {
+        if (!auth) {
+          res.status(401).json({ error: 'Authentication required. Provide a valid Bearer token.' });
+          return;
+        }
+        req.user = auth.user;
+        req.tokenPayload = auth.payload;
+        next();
+      })
+      .catch(next);
   }
 
   function optionalAuth(req: AuthenticatedRequest, _res: Response, next: NextFunction): void {
-    const auth = extractAuth(req);
-    if (auth) {
-      req.user = auth.user;
-      req.tokenPayload = auth.payload;
-    }
-    next();
+    extractAuth(req)
+      .then((auth) => {
+        if (auth) {
+          req.user = auth.user;
+          req.tokenPayload = auth.payload;
+        }
+        next();
+      })
+      .catch(next);
   }
 
   function requireRole(...allowedRoles: UserRole[]) {
@@ -156,18 +170,22 @@ export function createAuthMiddleware(db: ScipDatabase) {
         return;
       }
       if (!allowedRoles.includes(req.user.role)) {
+        const user = req.user;
         db.insertAuditLog({
           id: `AUD-${Date.now()}-${crypto.randomInt(100, 999)}`,
           action: 'RBAC_ACCESS_DENIED',
           module: 'security',
           recordId: req.path,
-          userId: req.user.id,
-          userEmail: req.user.email,
-          userRole: req.user.role,
-          details: `Denied ${req.method} ${req.path} for role ${req.user.role}`,
+          userId: user.id,
+          userEmail: user.email,
+          userRole: user.role,
+          details: `Denied ${req.method} ${req.path} for role ${user.role}`,
           timestamp: new Date().toISOString(),
-        });
-        res.status(403).json({ error: 'Insufficient permissions for this operation.' });
+        })
+          .then(() => {
+            res.status(403).json({ error: 'Insufficient permissions for this operation.' });
+          })
+          .catch(next);
         return;
       }
       next();

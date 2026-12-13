@@ -7,14 +7,14 @@ import { after, before, describe, it } from 'node:test';
 import { createScipApp } from '../src/app.js';
 import { ConversationalAiService } from '../src/ai/conversationalAiService.js';
 import { GeminiLlmAdapter, validateLlmText } from '../src/ai/llmAdapter.js';
-import type { ScipDatabase } from '../src/db/database.js';
+import type { ScipStore } from '../src/db/store.js';
 import type { Incident, Report } from '../src/models/types.js';
 
 let server: http.Server;
 let baseUrl = '';
 let tempUploadDir = '';
-let db: ScipDatabase;
-let ai: ReturnType<typeof createScipApp>['ai'];
+let db: ScipStore;
+let ai: Awaited<ReturnType<typeof createScipApp>>['ai'];
 
 let adminToken = '';
 let citizenAToken = '';
@@ -86,10 +86,10 @@ function makeReport(overrides: Partial<Report>): Report {
   };
 }
 
-function seedReport(overrides: Partial<Report>, departmentId: string): Report {
+async function seedReport(overrides: Partial<Report>, departmentId: string): Promise<Report> {
   const report = makeReport(overrides);
-  db.upsertReport(report);
-  db.upsertReportDepartmentAttribution({
+  await db.upsertReport(report);
+  await db.upsertReportDepartmentAttribution({
     reportId: report.id,
     departmentId,
     source: 'manual',
@@ -118,7 +118,7 @@ describe('Phase 6 — Conversational AI & Intelligent Response System', () => {
     delete process.env.GEMINI_API_KEY;
     process.env.SCIP_LLM_PROVIDER = 'none';
     tempUploadDir = fs.mkdtempSync(path.join(os.tmpdir(), 'scip-phase6-test-'));
-    const created = createScipApp({
+    const created = await createScipApp({
       dbPath: ':memory:',
       uploadDir: tempUploadDir,
       frontendDistDir: path.resolve('../frontend/dist'),
@@ -174,8 +174,8 @@ describe('Phase 6 — Conversational AI & Intelligent Response System', () => {
     analystToken = await login('analyst@phase6.gov', 'AnalystPassword#1');
     authorityToken = await login('authority@phase6.gov', 'AuthorityPassword#1');
 
-    repA1 = seedReport({}, 'DEP-WTR');
-    repB1 = seedReport(
+    repA1 = await seedReport({}, 'DEP-WTR');
+    repB1 = await seedReport(
       {
         title: 'Stormwater accumulation at market entrance road',
         description: 'Stormwater has accumulated near the market entrance blocking pedestrians and flooding the adjacent road surface.',
@@ -189,7 +189,7 @@ describe('Phase 6 — Conversational AI & Intelligent Response System', () => {
       },
       'DEP-WTR'
     );
-    repRoads = seedReport(
+    repRoads = await seedReport(
       {
         title: 'Large pothole on arterial road',
         description: 'A deep pothole on the arterial road is damaging vehicles and causing two wheeler skidding near the junction.',
@@ -235,11 +235,11 @@ describe('Phase 6 — Conversational AI & Intelligent Response System', () => {
       createdAt: hoursAgo(3),
       updatedAt: hoursAgo(1),
     };
-    db.upsertIncident(incident);
-    db.upsertReport({ ...repA1, incidentId: incident.id });
+    await db.upsertIncident(incident);
+    await db.upsertReport({ ...repA1, incidentId: incident.id });
     repA1 = { ...repA1, incidentId: incident.id };
 
-    db.recordLifecycleEvent({
+    await db.recordLifecycleEvent({
       entityType: 'report',
       entityId: repA1.id,
       eventType: 'report_status_changed',
@@ -257,7 +257,7 @@ describe('Phase 6 — Conversational AI & Intelligent Response System', () => {
     assert.equal(assessed.status, 201, JSON.stringify(assessed.data));
 
     // Extra clustered GPS reports for analyst hotspot question (varied wording, distinct contributors)
-    seedReport(
+    await seedReport(
       {
         title: 'Broken water pipeline flooding street near market',
         description: 'A main water pipeline burst flooding the street near the market causing waterlogging and stagnant pools.',
@@ -268,7 +268,7 @@ describe('Phase 6 — Conversational AI & Intelligent Response System', () => {
       },
       'DEP-WTR'
     );
-    seedReport(
+    await seedReport(
       {
         title: 'Burst water pipe causes street flooding at junction',
         description: 'Water pipe burst flooding the street and pavement near the market junction with heavy waterlogging reported.',
@@ -286,6 +286,7 @@ describe('Phase 6 — Conversational AI & Intelligent Response System', () => {
 
   after(async () => {
     await new Promise<void>((resolve) => server.close(() => resolve()));
+    await db.close();
     fs.rmSync(tempUploadDir, { recursive: true, force: true });
   });
 
@@ -549,7 +550,7 @@ describe('Phase 6 — Conversational AI & Intelligent Response System', () => {
       narrate: async () => 'REP-9999-999 has been resolved with financial assistance approved.',
     };
     const svc = new ConversationalAiService(db, ai, rogue);
-    const actor = db.getUserById(citizenAId)!;
+    const actor = (await db.getUserById(citizenAId))!;
     const stripped = db.stripAuth(actor);
     const answer = await svc.answer({ actor: stripped, message: `What is the status of my report ${repA1.id}?` });
     assert.equal(answer.isLocalFallback, true);
@@ -563,7 +564,7 @@ describe('Phase 6 — Conversational AI & Intelligent Response System', () => {
     const uploads = path.join(dir, 'uploads');
 
     async function startApp() {
-      const created = createScipApp({ dbPath, uploadDir: uploads, frontendDistDir: path.resolve('../frontend/dist') });
+      const created = await createScipApp({ dbPath, uploadDir: uploads, frontendDistDir: path.resolve('../frontend/dist') });
       const srv = await new Promise<http.Server>((resolve) => {
         const s = created.app.listen(0, '127.0.0.1', () => resolve(s));
       });
@@ -606,7 +607,7 @@ describe('Phase 6 — Conversational AI & Intelligent Response System', () => {
       var savedEmail = 'restart@phase6.test';
     } finally {
       await new Promise<void>((r) => first.srv.close(() => r()));
-      first.db.close();
+      await first.db.close();
     }
 
     const second = await startApp();
@@ -618,7 +619,7 @@ describe('Phase 6 — Conversational AI & Intelligent Response System', () => {
       assert.equal(fetched.data.messages.length, 2);
     } finally {
       await new Promise<void>((r) => second.srv.close(() => r()));
-      second.db.close();
+      await second.db.close();
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });

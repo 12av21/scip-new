@@ -18,6 +18,8 @@ const ORDERED_TABLES = [
   'incidents',
   'reports',
   'ai_analyses',
+  'priority_assessments',
+  'officer_decisions',
   'inspections',
   'notifications',
   'audit_logs',
@@ -28,6 +30,18 @@ const ORDERED_TABLES = [
   'deleted_records',
   'revoked_tokens',
   'id_sequences',
+  'department_category_mappings',
+  'report_department_attributions',
+  'lifecycle_events',
+  'assignment_history',
+  'sla_configs',
+  'department_category_mapping_history',
+  'report_department_attribution_history',
+  'first_human_responses',
+  'ai_conversations',
+  'ai_messages',
+  'citizen_response_drafts',
+  'official_responses',
 ] as const;
 
 export interface ExportManifest {

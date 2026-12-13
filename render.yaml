@@ -1,0 +1,32 @@
+services:
+  - type: web
+    name: scip-backend
+    runtime: node
+    rootDir: web/backend
+    plan: starter
+    buildCommand: npm ci && npm run build
+    startCommand: npm run start
+    healthCheckPath: /api/v1/ready
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: SCIP_DB_CLIENT
+        value: postgres
+      - key: DATABASE_URL
+        sync: false
+      - key: SCIP_TOKEN_SECRET
+        sync: false
+      - key: CORS_ORIGIN
+        sync: false
+      - key: SCIP_ENFORCE_HTTPS
+        value: "true"
+      - key: SCIP_PG_SSL_MODE
+        value: require
+      - key: SCIP_PG_POOL_MAX
+        value: "10"
+      - key: SCIP_PG_CONNECT_TIMEOUT_MS
+        value: "10000"
+      - key: SCIP_PG_QUERY_TIMEOUT_MS
+        value: "15000"
+      - key: SCIP_PG_IDLE_TIMEOUT_MS
+        value: "30000"

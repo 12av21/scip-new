@@ -8,13 +8,13 @@ import { createScipApp } from '../src/app.js';
 import { HotspotService } from '../src/ai/hotspotService.js';
 import { calculateHaversineDistance } from '../src/ai/duplicateDetector.js';
 import { REPORT_CATEGORIES } from '../src/models/types.js';
-import type { ScipDatabase } from '../src/db/database.js';
+import type { ScipStore } from '../src/db/store.js';
 import type { Report } from '../src/models/types.js';
 
 let server: http.Server;
 let baseUrl = '';
 let tempUploadDir = '';
-let db: ScipDatabase;
+let db: ScipStore;
 
 let adminToken = '';
 let citizenAToken = '';
@@ -93,9 +93,9 @@ function makeReport(overrides: Partial<Report>): Report {
   };
 }
 
-function seed(overrides: Partial<Report>): Report {
+async function seed(overrides: Partial<Report>): Promise<Report> {
   const report = makeReport(overrides);
-  db.upsertReport(report);
+  await db.upsertReport(report);
   return report;
 }
 
@@ -103,7 +103,7 @@ describe('Phase 5B.1 — Geographic Hotspot Intelligence', () => {
   before(async () => {
     delete process.env.SCIP_ADMIN_PASSCODE;
     tempUploadDir = fs.mkdtempSync(path.join(os.tmpdir(), 'scip-hotspot-test-'));
-    const created = createScipApp({
+    const created = await createScipApp({
       dbPath: ':memory:',
       uploadDir: tempUploadDir,
       frontendDistDir: path.resolve('../frontend/dist'),
@@ -164,23 +164,24 @@ describe('Phase 5B.1 — Geographic Hotspot Intelligence', () => {
 
   after(async () => {
     await new Promise<void>((resolve) => server.close(() => resolve()));
+    await db.close();
     fs.rmSync(tempUploadDir, { recursive: true, force: true });
   });
 
   it('1. GPS/manual-map reports form a candidate hotspot', async () => {
-    const r1 = seed({
+    const r1 = await seed({
       title: 'Broken water pipeline flooding street',
       description: 'A main water pipeline burst flooding the street near the market causing waterlogging and stagnation.',
       latitude: 26.9124, longitude: 75.7873, createdAt: daysAgo(1), updatedAt: daysAgo(1),
       locationSource: 'gps', geographicConfidence: 0.94, dataIntegrityStatus: 'verified',
     });
-    seed({
+    await seed({
       title: 'Water pipeline leak flooding road',
       description: 'Pipeline leak near market road flooding the street with stagnant water after the burst pipeline.',
       latitude: 26.9126, longitude: 75.7875, createdAt: daysAgo(3), updatedAt: daysAgo(3),
       locationSource: 'manual_map', geographicConfidence: 0.88, dataIntegrityStatus: 'verified',
     });
-    seed({
+    await seed({
       title: 'Burst water pipe causes street flooding',
       description: 'Water pipe burst flooding the street and pavement near the market junction with heavy waterlogging.',
       latitude: 26.9122, longitude: 75.7871, createdAt: daysAgo(5), updatedAt: daysAgo(5),
@@ -202,19 +203,19 @@ describe('Phase 5B.1 — Geographic Hotspot Intelligence', () => {
   });
 
   it('2. preset-only reports at the default point do not form a hotspot', async () => {
-    const p1 = seed({
+    const p1 = await seed({
       title: 'Water leakage near market entrance',
       description: 'Water leakage near the market entrance creating puddles on the pedestrian path.',
       latitude: 28.6142, longitude: 77.2091, createdAt: daysAgo(1), updatedAt: daysAgo(1),
       locationSource: 'preset', geographicConfidence: 0.72, dataIntegrityStatus: 'partial',
     });
-    seed({
+    await seed({
       title: 'Leakage from water line market gate',
       description: 'Leakage from the water line near market gate wetting the pedestrian crossing daily.',
       latitude: 28.6142, longitude: 77.2091, createdAt: daysAgo(2), updatedAt: daysAgo(2),
       locationSource: 'preset', citizenId: citizenBId, citizenName: 'Citizen B', citizenEmail: 'citizen.b@hotspot.test',
     });
-    seed({
+    await seed({
       title: 'Water seepage at market pathway',
       description: 'Water seepage along the market pathway from a leaking supply line near shops.',
       latitude: 28.6142, longitude: 77.2091, createdAt: daysAgo(3), updatedAt: daysAgo(3),
@@ -228,19 +229,19 @@ describe('Phase 5B.1 — Geographic Hotspot Intelligence', () => {
   });
 
   it('3. default-point reports are excluded even if the source claims GPS', async () => {
-    const g1 = seed({
+    const g1 = await seed({
       title: 'Flooded underpass near station road',
       description: 'Flooded underpass near station road with knee deep stagnant water blocking vehicles.',
       latitude: 28.6142, longitude: 77.2091, createdAt: daysAgo(1), updatedAt: daysAgo(1),
       locationSource: 'gps', geographicConfidence: 0.94, dataIntegrityStatus: 'verified',
     });
-    seed({
+    await seed({
       title: 'Underpass waterlogging station area',
       description: 'Severe waterlogging inside station area underpass submerging the service lane completely.',
       latitude: 28.6142, longitude: 77.2091, createdAt: daysAgo(2), updatedAt: daysAgo(2),
       locationSource: 'gps', citizenId: citizenBId, citizenName: 'Citizen B', citizenEmail: 'citizen.b@hotspot.test',
     });
-    seed({
+    await seed({
       title: 'Water filled station underpass',
       description: 'Water filled underpass near station road preventing pedestrian movement through the subway.',
       latitude: 28.6142, longitude: 77.2091, createdAt: daysAgo(3), updatedAt: daysAgo(3),
@@ -254,23 +255,23 @@ describe('Phase 5B.1 — Geographic Hotspot Intelligence', () => {
   });
 
   it('4. potential duplicates do not increase independent support', async () => {
-    const p = seed({
+    const p = await seed({
       title: 'Overflowing drain waterlogging main chowk',
       description: 'Drain overflow causing severe waterlogging at main chowk intersection flooding the entire crossing area.',
       latitude: 26.9280, longitude: 75.8150, createdAt: hoursAgo(30), updatedAt: hoursAgo(30),
     });
-    seed({
+    await seed({
       title: 'Overflowing drain waterlogging main chowk',
       description: 'Drain overflow causing severe waterlogging at main chowk intersection flooding the entire crossing area.',
       latitude: 26.92805, longitude: 75.81505, createdAt: hoursAgo(29), updatedAt: hoursAgo(29),
       citizenId: citizenBId, citizenName: 'Citizen B', citizenEmail: 'citizen.b@hotspot.test',
     });
-    seed({
+    await seed({
       title: 'Blocked drain causing waterlogging at chowk',
       description: 'Blocked drain near the chowk causing slow waterlogging and dirty stagnant water flooding the crossing.',
       latitude: 26.9283, longitude: 75.8153, createdAt: daysAgo(4), updatedAt: daysAgo(4),
     });
-    seed({
+    await seed({
       title: 'Clogged storm drain chowk flooding',
       description: 'Clogged storm drain at the chowk flooding the junction with silt laden stagnant water.',
       latitude: 26.9277, longitude: 75.8147, createdAt: daysAgo(6), updatedAt: daysAgo(6),
@@ -293,28 +294,28 @@ describe('Phase 5B.1 — Geographic Hotspot Intelligence', () => {
   });
 
   it('5. mixed eligible and uncertain locations use eligible coordinates only for geometry', async () => {
-    const e1 = seed({
+    const e1 = await seed({
       title: 'Large pothole damaging vehicles on road',
       description: 'A large pothole on the main road is damaging vehicles and causing accidents near the crossing.',
       category: 'Roads & Traffic',
       latitude: 26.9450, longitude: 75.8620, createdAt: daysAgo(1), updatedAt: daysAgo(1),
       locationSource: 'gps',
     });
-    seed({
+    await seed({
       title: 'Dangerous pothole on road surface',
       description: 'Deep pothole crater on road surface damaging vehicle tyres and injuring riders near crossing.',
       category: 'Roads & Traffic',
       latitude: 26.9452, longitude: 75.8622, createdAt: daysAgo(2), updatedAt: daysAgo(2),
       locationSource: 'manual_map', citizenId: citizenBId, citizenName: 'Citizen B', citizenEmail: 'citizen.b@hotspot.test',
     });
-    seed({
+    await seed({
       title: 'Pothole filled with water on highway',
       description: 'Water filled pothole on the highway road damaging vehicles passing through the crossing area.',
       category: 'Roads & Traffic',
       latitude: 26.9448, longitude: 75.8618, createdAt: daysAgo(3), updatedAt: daysAgo(3),
       locationSource: 'gps',
     });
-    seed({
+    await seed({
       title: 'Pothole hazard reported by commuters',
       description: 'Commuters report a hazardous pothole damaging vehicles at this busy road crossing.',
       category: 'Roads & Traffic',
@@ -322,7 +323,7 @@ describe('Phase 5B.1 — Geographic Hotspot Intelligence', () => {
       locationSource: 'preset', geographicConfidence: 0.72, dataIntegrityStatus: 'partial',
       citizenId: citizenBId, citizenName: 'Citizen B', citizenEmail: 'citizen.b@hotspot.test',
     });
-    seed({
+    await seed({
       title: 'Damaged road surface near crossing',
       description: 'Damaged road surface near the crossing with a deep pothole endangering two wheelers.',
       category: 'Roads & Traffic',
@@ -349,19 +350,19 @@ describe('Phase 5B.1 — Geographic Hotspot Intelligence', () => {
   });
 
   it('6. (0,0) and out-of-range coordinates are excluded', async () => {
-    const nullIsland = seed({
+    const nullIsland = await seed({
       title: 'Broken water main near colony gate',
       description: 'Broken water main near colony gate flooding the service lane with treated water.',
       latitude: 0, longitude: 0, createdAt: daysAgo(1), updatedAt: daysAgo(1),
       locationSource: 'gps',
     });
-    const outOfRange = seed({
+    const outOfRange = await seed({
       title: 'Burst pipeline flooding colony road',
       description: 'Burst pipeline flooding colony road and homes after the main supply line ruptured.',
       latitude: 999, longitude: 999, createdAt: daysAgo(1), updatedAt: daysAgo(1),
       locationSource: 'gps', citizenId: citizenBId, citizenName: 'Citizen B', citizenEmail: 'citizen.b@hotspot.test',
     });
-    seed({
+    await seed({
       title: 'Leaking supply line colony street',
       description: 'Leaking supply line flooding colony street near the residential gate area.',
       latitude: 26.9600, longitude: 75.8000, createdAt: daysAgo(2), updatedAt: daysAgo(2),
@@ -376,18 +377,18 @@ describe('Phase 5B.1 — Geographic Hotspot Intelligence', () => {
   });
 
   it('7. category and time-window filtering work', async () => {
-    const old1 = seed({
+    const old1 = await seed({
       title: 'Dry water tap supply disruption',
       description: 'Municipal water tap supply disruption leaving colony without drinking water for days.',
       latitude: 26.9180, longitude: 75.8450, createdAt: daysAgo(200), updatedAt: daysAgo(200),
     });
-    seed({
+    await seed({
       title: 'No water supply from taps in colony',
       description: 'No drinking water supply from municipal taps in the colony since pipeline shutdown began.',
       latitude: 26.9182, longitude: 75.8452, createdAt: daysAgo(202), updatedAt: daysAgo(202),
       citizenId: citizenBId, citizenName: 'Citizen B', citizenEmail: 'citizen.b@hotspot.test',
     });
-    seed({
+    await seed({
       title: 'Water supply failure affecting households',
       description: 'Complete water supply failure affecting households with dry taps across the colony area.',
       latitude: 26.9178, longitude: 75.8448, createdAt: daysAgo(204), updatedAt: daysAgo(204),
@@ -409,13 +410,13 @@ describe('Phase 5B.1 — Geographic Hotspot Intelligence', () => {
   });
 
   it('8. minimum independent-report threshold works', async () => {
-    const t1 = seed({
+    const t1 = await seed({
       title: 'Fallen electricity pole blocking lane',
       description: 'Fallen electricity pole blocking the lane with live wires sparking near homes.',
       category: 'Power & Lighting',
       latitude: 26.9380, longitude: 75.7750, createdAt: daysAgo(1), updatedAt: daysAgo(1),
     });
-    seed({
+    await seed({
       title: 'Toppled power pole obstructing street',
       description: 'Toppled power pole obstructing the street and endangering passersby with exposed cables.',
       category: 'Power & Lighting',
@@ -452,28 +453,28 @@ describe('Phase 5B.1 — Geographic Hotspot Intelligence', () => {
   });
 
   it('11. citizen report isolation is enforced', async () => {
-    const a1 = seed({
+    const a1 = await seed({
       title: 'Overflowing public toilet block',
       description: 'Public toilet block overflowing with sewage spreading foul smell across the market area.',
       category: 'Public Sanitation',
       latitude: 26.9580, longitude: 75.7950, createdAt: daysAgo(1), updatedAt: daysAgo(1),
       citizenId: citizenAId,
     });
-    seed({
+    await seed({
       title: 'Sewage overflow from public toilets',
       description: 'Sewage overflowing from public toilet block flooding market lane with dirty water.',
       category: 'Public Sanitation',
       latitude: 26.9582, longitude: 75.7952, createdAt: daysAgo(2), updatedAt: daysAgo(2),
       citizenId: citizenAId,
     });
-    seed({
+    await seed({
       title: 'Clogged public toilet drain',
       description: 'Clogged drain of public toilet block causing overflow near the market entrance area.',
       category: 'Public Sanitation',
       latitude: 26.9584, longitude: 75.7954, createdAt: daysAgo(3), updatedAt: daysAgo(3),
       citizenId: citizenAId,
     });
-    const b1 = seed({
+    const b1 = await seed({
       title: 'Blocked toilet drain overflow market',
       description: 'Blocked toilet drain overflowing near market entrance creating filthy stagnant pools.',
       category: 'Public Sanitation',
@@ -497,36 +498,36 @@ describe('Phase 5B.1 — Geographic Hotspot Intelligence', () => {
   });
 
   it('12. department-officer scope is enforced', async () => {
-    const w1 = seed({
+    const w1 = await seed({
       title: 'Burst drinking water pipeline',
       description: 'Drinking water pipeline burst flooding the colony street and wasting treated water supply.',
       latitude: 26.9155, longitude: 75.7620, createdAt: daysAgo(1), updatedAt: daysAgo(1),
     });
-    seed({
+    await seed({
       title: 'Ruptured water pipeline flooding colony',
       description: 'Ruptured pipeline flooding colony street with drinking water after the burst main.',
       latitude: 26.9157, longitude: 75.7622, createdAt: daysAgo(2), updatedAt: daysAgo(2),
       citizenId: citizenBId, citizenName: 'Citizen B', citizenEmail: 'citizen.b@hotspot.test',
     });
-    seed({
+    await seed({
       title: 'Cracked supply main leaking heavily',
       description: 'Cracked supply main leaking heavily onto colony road wasting potable water continuously.',
       latitude: 26.9153, longitude: 75.7618, createdAt: daysAgo(3), updatedAt: daysAgo(3),
     });
-    const r1 = seed({
+    const r1 = await seed({
       title: 'Cracked road surface near school',
       description: 'Cracked road surface near school gate endangering children crossing the damaged road.',
       category: 'Roads & Traffic',
       latitude: 26.9880, longitude: 75.8720, createdAt: daysAgo(1), updatedAt: daysAgo(1),
     });
-    seed({
+    await seed({
       title: 'Damaged road near school crossing',
       description: 'Damaged road surface near school crossing with cracks causing hazard for students.',
       category: 'Roads & Traffic',
       latitude: 26.9882, longitude: 75.8722, createdAt: daysAgo(2), updatedAt: daysAgo(2),
       citizenId: citizenBId, citizenName: 'Citizen B', citizenEmail: 'citizen.b@hotspot.test',
     });
-    seed({
+    await seed({
       title: 'Broken pavement slabs school gate',
       description: 'Broken pavement slabs near school gate forcing children onto the damaged road surface.',
       category: 'Roads & Traffic',
@@ -543,21 +544,21 @@ describe('Phase 5B.1 — Geographic Hotspot Intelligence', () => {
   it('13. response contains no PII or citizen IDs', async () => {
     const sentinelName = 'SentinelNameHOT123';
     const sentinelEmail = 'sentinel.hot123@private.example';
-    const s1 = seed({
+    const s1 = await seed({
       title: 'Contaminated drinking water complaints',
       description: 'Contaminated drinking water complaints rising across the housing society taps and tanks.',
       category: 'Public Health',
       latitude: 26.9920, longitude: 75.8050, createdAt: daysAgo(1), updatedAt: daysAgo(1),
       citizenName: sentinelName, citizenEmail: sentinelEmail,
     });
-    seed({
+    await seed({
       title: 'Dirty water from society taps',
       description: 'Dirty contaminated water flowing from society taps causing illness among residents.',
       category: 'Public Health',
       latitude: 26.9922, longitude: 75.8052, createdAt: daysAgo(2), updatedAt: daysAgo(2),
       citizenId: citizenBId, citizenName: sentinelName, citizenEmail: sentinelEmail,
     });
-    seed({
+    await seed({
       title: 'Foul smelling tap water society',
       description: 'Foul smelling tap water across society blocks with visible contamination in storage tanks.',
       category: 'Public Health',
@@ -598,28 +599,28 @@ describe('Phase 5B.1 — Geographic Hotspot Intelligence', () => {
   });
 
   it('15. one contributor cannot manufacture a hotspot', async () => {
-    const o1 = seed({
+    const o1 = await seed({
       title: 'Streetlight failure on main avenue',
       description: 'Streetlight failure leaving main avenue dark and unsafe for pedestrians at night.',
       category: 'Power & Lighting',
       latitude: 26.9020, longitude: 75.8150, createdAt: daysAgo(1), updatedAt: daysAgo(1),
       citizenId: citizenAId,
     });
-    seed({
+    await seed({
       title: 'Non functional street lights avenue',
       description: 'Non functional street lights on the avenue causing darkness and safety concerns for residents.',
       category: 'Power & Lighting',
       latitude: 26.9022, longitude: 75.8152, createdAt: daysAgo(2), updatedAt: daysAgo(2),
       citizenId: citizenAId,
     });
-    seed({
+    await seed({
       title: 'Dark avenue due to broken lamps',
       description: 'Dark avenue due to broken street lamps forcing pedestrians to walk unlit roads.',
       category: 'Power & Lighting',
       latitude: 26.9018, longitude: 75.8148, createdAt: daysAgo(3), updatedAt: daysAgo(3),
       citizenId: citizenAId,
     });
-    seed({
+    await seed({
       title: 'Broken street lamps main avenue',
       description: 'Broken street lamps along main avenue leaving stretches pitch dark after sunset.',
       category: 'Power & Lighting',
@@ -638,20 +639,20 @@ describe('Phase 5B.1 — Geographic Hotspot Intelligence', () => {
   });
 
   it('16. small samples produce uncertainty warnings', async () => {
-    const s1 = seed({
+    const s1 = await seed({
       title: 'Overflowing sewer near park gate',
       description: 'Overflowing sewer near park gate flooding the footpath with dirty sewage water.',
       category: 'Water & Drainage',
       latitude: 26.9520, longitude: 75.7980, createdAt: daysAgo(1), updatedAt: daysAgo(1),
     });
-    seed({
+    await seed({
       title: 'Sewer overflow flooding park pathway',
       description: 'Sewer overflow flooding the park pathway and entrance with contaminated stagnant water.',
       category: 'Water & Drainage',
       latitude: 26.9522, longitude: 75.7982, createdAt: daysAgo(2), updatedAt: daysAgo(2),
       citizenId: citizenBId, citizenName: 'Citizen B', citizenEmail: 'citizen.b@hotspot.test',
     });
-    seed({
+    await seed({
       title: 'Open drain overflowing park entrance',
       description: 'Open drain overflowing at park entrance submerging the walkway after sewer blockage.',
       category: 'Water & Drainage',
@@ -748,22 +749,24 @@ describe('Phase 5B.1 — Geographic Hotspot Intelligence', () => {
       'Flooded plaza approach road waterlogging',
       'Broken supply line plaza walkway leakage',
     ];
-    const jitterReports = nearPoints.map(([latitude, longitude], i) =>
-      seed({
-        title: jitterTitles[i],
-        description: 'Burst water main flooding the plaza entrance and approach road causing severe waterlogging near shops.',
-        category: 'Water & Drainage',
-        latitude,
-        longitude,
-        createdAt: daysAgo(1 + i),
-        updatedAt: daysAgo(1 + i),
-        locationSource: 'gps',
-        geographicConfidence: 0.94,
-        dataIntegrityStatus: 'verified',
-        citizenId: i % 2 === 0 ? citizenAId : citizenBId,
-        citizenName: i % 2 === 0 ? 'Citizen A' : 'Citizen B',
-        citizenEmail: i % 2 === 0 ? 'citizen.a@hotspot.test' : 'citizen.b@hotspot.test',
-      })
+    const jitterReports = await Promise.all(
+      nearPoints.map(([latitude, longitude], i) =>
+        seed({
+          title: jitterTitles[i],
+          description: 'Burst water main flooding the plaza entrance and approach road causing severe waterlogging near shops.',
+          category: 'Water & Drainage',
+          latitude,
+          longitude,
+          createdAt: daysAgo(1 + i),
+          updatedAt: daysAgo(1 + i),
+          locationSource: 'gps',
+          geographicConfidence: 0.94,
+          dataIntegrityStatus: 'verified',
+          citizenId: i % 2 === 0 ? citizenAId : citizenBId,
+          citizenName: i % 2 === 0 ? 'Citizen A' : 'Citizen B',
+          citizenEmail: i % 2 === 0 ? 'citizen.a@hotspot.test' : 'citizen.b@hotspot.test',
+        })
+      )
     );
 
     const strict = await hotspots(adminToken, '?days=90');
@@ -787,7 +790,7 @@ describe('Phase 5B.1 — Geographic Hotspot Intelligence', () => {
     );
 
     // Legitimate reports just outside the band (111m+ north) still qualify.
-    const legit1 = seed({
+    const legit1 = await seed({
       title: 'Streetlight pole sparking near north plaza',
       description: 'Electric streetlight pole sparking near the north plaza walkway endangering pedestrians at night.',
       category: 'Power & Lighting',
@@ -797,7 +800,7 @@ describe('Phase 5B.1 — Geographic Hotspot Intelligence', () => {
       updatedAt: daysAgo(1),
       locationSource: 'gps',
     });
-    seed({
+    await seed({
       title: 'Power pole sparking plaza walkway',
       description: 'Power pole with exposed sparking wires on the plaza walkway threatening passersby after dark.',
       category: 'Power & Lighting',
@@ -809,7 +812,7 @@ describe('Phase 5B.1 — Geographic Hotspot Intelligence', () => {
       citizenName: 'Citizen B',
       citizenEmail: 'citizen.b@hotspot.test',
     });
-    seed({
+    await seed({
       title: 'Spark from electricity pole north plaza',
       description: 'Sparks from the electricity pole at north plaza lighting column scaring evening pedestrians daily.',
       category: 'Power & Lighting',

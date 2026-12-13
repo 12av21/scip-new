@@ -6,13 +6,13 @@ import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { createScipApp } from '../src/app.js';
 import { RecurringIssueService } from '../src/ai/recurringIssueService.js';
-import type { ScipDatabase } from '../src/db/database.js';
+import type { ScipStore } from '../src/db/store.js';
 import type { Report } from '../src/models/types.js';
 
 let server: http.Server;
 let baseUrl = '';
 let tempUploadDir = '';
-let db: ScipDatabase;
+let db: ScipStore;
 
 let adminToken = '';
 let citizenAToken = '';
@@ -91,9 +91,9 @@ function makeReport(overrides: Partial<Report>): Report {
   };
 }
 
-function seed(overrides: Partial<Report>): Report {
+async function seed(overrides: Partial<Report>): Promise<Report> {
   const report = makeReport(overrides);
-  db.upsertReport(report);
+  await db.upsertReport(report);
   return report;
 }
 
@@ -101,7 +101,7 @@ describe('Phase 5A.1 — Recurring Issue Intelligence', () => {
   before(async () => {
     delete process.env.SCIP_ADMIN_PASSCODE;
     tempUploadDir = fs.mkdtempSync(path.join(os.tmpdir(), 'scip-recurring-test-'));
-    const created = createScipApp({
+    const created = await createScipApp({
       dbPath: ':memory:',
       uploadDir: tempUploadDir,
       frontendDistDir: path.resolve('../frontend/dist'),
@@ -162,21 +162,22 @@ describe('Phase 5A.1 — Recurring Issue Intelligence', () => {
 
   after(async () => {
     await new Promise<void>((resolve) => server.close(() => resolve()));
+    await db.close();
     fs.rmSync(tempUploadDir, { recursive: true, force: true });
   });
 
   it('1. repeated reports in the same category form a recurring issue', async () => {
-    const r1 = seed({
+    const r1 = await seed({
       title: 'Broken water pipeline flooding street',
       description: 'A main water pipeline burst flooding the street near the market causing waterlogging and stagnation.',
       latitude: 26.9124, longitude: 75.7873, createdAt: daysAgo(1), updatedAt: daysAgo(1),
     });
-    const r2 = seed({
+    const r2 = await seed({
       title: 'Water pipeline leak flooding road',
       description: 'Pipeline leak near market road flooding the street with stagnant water after the burst pipeline.',
       latitude: 26.9126, longitude: 75.7875, createdAt: daysAgo(3), updatedAt: daysAgo(3),
     });
-    const r3 = seed({
+    const r3 = await seed({
       title: 'Burst water pipe causes street flooding',
       description: 'Water pipe burst flooding the street and pavement near the market junction with heavy waterlogging.',
       latitude: 26.9122, longitude: 75.7871, createdAt: daysAgo(5), updatedAt: daysAgo(5),
@@ -193,19 +194,19 @@ describe('Phase 5A.1 — Recurring Issue Intelligence', () => {
   });
 
   it('2. similar descriptions with geographic proximity are clustered together', async () => {
-    const p1 = seed({
+    const p1 = await seed({
       title: 'Large pothole damaging vehicles on road',
       description: 'A large pothole on the main road is damaging vehicles and causing accidents near the crossing.',
       category: 'Roads & Traffic',
       latitude: 26.9450, longitude: 75.8620, createdAt: daysAgo(1), updatedAt: daysAgo(1),
     });
-    seed({
+    await seed({
       title: 'Dangerous pothole on road surface',
       description: 'Deep pothole crater on road surface damaging vehicle tyres and injuring riders near crossing.',
       category: 'Roads & Traffic',
       latitude: 26.9452, longitude: 75.8622, createdAt: daysAgo(2), updatedAt: daysAgo(2),
     });
-    seed({
+    await seed({
       title: 'Pothole filled with water on highway',
       description: 'Water filled pothole on the highway road damaging vehicles passing through the crossing area.',
       category: 'Roads & Traffic',
@@ -225,18 +226,18 @@ describe('Phase 5A.1 — Recurring Issue Intelligence', () => {
   });
 
   it('3. potential duplicates are excluded from independent supporting counts', async () => {
-    const independent1 = seed({
+    const independent1 = await seed({
       title: 'Overflowing drain waterlogging main chowk',
       description: 'Drain overflow causing severe waterlogging at main chowk intersection flooding the entire crossing area.',
       latitude: 26.9280, longitude: 75.8150, createdAt: hoursAgo(30), updatedAt: hoursAgo(30),
     });
-    const duplicate = seed({
+    const duplicate = await seed({
       title: 'Overflowing drain waterlogging main chowk',
       description: 'Drain overflow causing severe waterlogging at main chowk intersection flooding the entire crossing area.',
       latitude: 26.92805, longitude: 75.81505, createdAt: hoursAgo(29), updatedAt: hoursAgo(29),
       citizenId: citizenBId, citizenName: 'Citizen B', citizenEmail: 'citizen.b@recurring.test',
     });
-    const independent2 = seed({
+    const independent2 = await seed({
       title: 'Blocked drain causing waterlogging at chowk',
       description: 'Blocked drain near the chowk causing slow waterlogging and dirty stagnant water flooding the crossing.',
       latitude: 26.9283, longitude: 75.8153, createdAt: daysAgo(4), updatedAt: daysAgo(4),
@@ -256,23 +257,23 @@ describe('Phase 5A.1 — Recurring Issue Intelligence', () => {
   });
 
   it('4. different categories remain distinguishable', async () => {
-    const water = seed({
+    const water = await seed({
       title: 'Sewer water overflowing on street',
       description: 'Sewer water overflowing onto the street flooding homes near the colony park boundary.',
       latitude: 26.9550, longitude: 75.8250, createdAt: daysAgo(2), updatedAt: daysAgo(2),
     });
-    seed({
+    await seed({
       title: 'Overflowing sewer flooding lane',
       description: 'Overflowing open sewer flooding the lane and street near colony park with dirty water.',
       latitude: 26.9552, longitude: 75.8252, createdAt: daysAgo(3), updatedAt: daysAgo(3),
     });
-    const roads = seed({
+    const roads = await seed({
       title: 'Broken road divider creating hazard',
       description: 'Broken concrete road divider scattered on highway creating traffic hazard for vehicles.',
       category: 'Roads & Traffic',
       latitude: 26.9750, longitude: 75.8850, createdAt: daysAgo(2), updatedAt: daysAgo(2),
     });
-    seed({
+    await seed({
       title: 'Damaged divider blocks highway lane',
       description: 'Damaged road divider debris blocking highway lane causing traffic jams and hazard.',
       category: 'Roads & Traffic',
@@ -301,17 +302,17 @@ describe('Phase 5A.1 — Recurring Issue Intelligence', () => {
   });
 
   it('5. time-window filtering includes recent and excludes old reports', async () => {
-    const old1 = seed({
+    const old1 = await seed({
       title: 'Dry water tap supply disruption',
       description: 'Municipal water tap supply disruption leaving colony without drinking water for days.',
       latitude: 26.9180, longitude: 75.8450, createdAt: daysAgo(200), updatedAt: daysAgo(200),
     });
-    seed({
+    await seed({
       title: 'No water supply from taps in colony',
       description: 'No drinking water supply from municipal taps in the colony since pipeline shutdown began.',
       latitude: 26.9182, longitude: 75.8452, createdAt: daysAgo(202), updatedAt: daysAgo(202),
     });
-    seed({
+    await seed({
       title: 'Water supply failure affecting households',
       description: 'Complete water supply failure affecting households with dry taps across the colony area.',
       latitude: 26.9178, longitude: 75.8448, createdAt: daysAgo(204), updatedAt: daysAgo(204),
@@ -327,12 +328,12 @@ describe('Phase 5A.1 — Recurring Issue Intelligence', () => {
   });
 
   it('6. minimum report threshold gates cluster inclusion', async () => {
-    const t1 = seed({
+    const t1 = await seed({
       title: 'Streetlight failure on main avenue',
       description: 'Streetlight failure leaving main avenue dark and unsafe for pedestrians at night.',
       latitude: 26.9380, longitude: 75.7750, createdAt: daysAgo(1), updatedAt: daysAgo(1),
     });
-    seed({
+    await seed({
       title: 'Non functional street lights avenue',
       description: 'Non functional street lights on the avenue causing darkness and safety concerns for residents.',
       latitude: 26.9382, longitude: 75.7752, createdAt: daysAgo(2), updatedAt: daysAgo(2),
@@ -358,25 +359,25 @@ describe('Phase 5A.1 — Recurring Issue Intelligence', () => {
   });
 
   it("8. citizen cannot access another citizen's reports through analytics", async () => {
-    const a1 = seed({
+    const a1 = await seed({
       title: 'Overflowing public toilet block',
       description: 'Public toilet block overflowing with sewage spreading foul smell across the market area.',
       latitude: 26.9580, longitude: 75.7950, createdAt: daysAgo(1), updatedAt: daysAgo(1),
       citizenId: citizenAId,
     });
-    seed({
+    await seed({
       title: 'Sewage overflow from public toilets',
       description: 'Sewage overflowing from public toilet block flooding market lane with dirty water.',
       latitude: 26.9582, longitude: 75.7952, createdAt: daysAgo(2), updatedAt: daysAgo(2),
       citizenId: citizenAId,
     });
-    const b1 = seed({
+    const b1 = await seed({
       title: 'Clogged public toilet drain',
       description: 'Clogged drain of public toilet block causing overflow near the market entrance area.',
       latitude: 26.9780, longitude: 75.8350, createdAt: daysAgo(1), updatedAt: daysAgo(1),
       citizenId: citizenBId, citizenName: 'Citizen B', citizenEmail: 'citizen.b@recurring.test',
     });
-    seed({
+    await seed({
       title: 'Blocked toilet drain overflow market',
       description: 'Blocked toilet drain overflowing near market entrance creating filthy stagnant pools.',
       latitude: 26.9782, longitude: 75.8352, createdAt: daysAgo(2), updatedAt: daysAgo(2),
@@ -395,23 +396,23 @@ describe('Phase 5A.1 — Recurring Issue Intelligence', () => {
   });
 
   it('9. department officer scope is enforced', async () => {
-    const w1 = seed({
+    const w1 = await seed({
       title: 'Burst drinking water pipeline',
       description: 'Drinking water pipeline burst flooding the colony street and wasting treated water supply.',
       latitude: 26.9155, longitude: 75.7620, createdAt: daysAgo(1), updatedAt: daysAgo(1),
     });
-    seed({
+    await seed({
       title: 'Ruptured water pipeline flooding colony',
       description: 'Ruptured pipeline flooding colony street with drinking water after the burst main.',
       latitude: 26.9157, longitude: 75.7622, createdAt: daysAgo(2), updatedAt: daysAgo(2),
     });
-    const r1 = seed({
+    const r1 = await seed({
       title: 'Cracked road surface near school',
       description: 'Cracked road surface near school gate endangering children crossing the damaged road.',
       category: 'Roads & Traffic',
       latitude: 26.9880, longitude: 75.8720, createdAt: daysAgo(1), updatedAt: daysAgo(1),
     });
-    seed({
+    await seed({
       title: 'Damaged road near school crossing',
       description: 'Damaged road surface near school crossing with cracks causing hazard for students.',
       category: 'Roads & Traffic',
@@ -428,13 +429,13 @@ describe('Phase 5A.1 — Recurring Issue Intelligence', () => {
   it('10. response contains no PII', async () => {
     const sentinelName = 'SentinelNameXYZ123';
     const sentinelEmail = 'sentinel.xyz123@private.example';
-    const s1 = seed({
+    const s1 = await seed({
       title: 'Contaminated drinking water complaints',
       description: 'Contaminated drinking water complaints rising across the housing society taps and tanks.',
       latitude: 26.9920, longitude: 75.8050, createdAt: daysAgo(1), updatedAt: daysAgo(1),
       citizenName: sentinelName, citizenEmail: sentinelEmail,
     });
-    seed({
+    await seed({
       title: 'Dirty water from society taps',
       description: 'Dirty contaminated water flowing from society taps causing illness among residents.',
       latitude: 26.9922, longitude: 75.8052, createdAt: daysAgo(2), updatedAt: daysAgo(2),
@@ -465,7 +466,7 @@ describe('Phase 5A.1 — Recurring Issue Intelligence', () => {
   });
 
   it('12. missing or unverified geographic information is handled safely', async () => {
-    const u1 = seed({
+    const u1 = await seed({
       title: 'Garbage dump near residential colony',
       description: 'Open garbage dump near residential colony attracting stray animals and spreading stench.',
       latitude: 26.9020, longitude: 75.8150, createdAt: daysAgo(1), updatedAt: daysAgo(1),
@@ -474,7 +475,7 @@ describe('Phase 5A.1 — Recurring Issue Intelligence', () => {
       geographicConfidence: 0.15,
       dataIntegrityStatus: 'unverified_coords',
     });
-    seed({
+    await seed({
       title: 'Unattended garbage heap colony area',
       description: 'Unattended garbage heap in colony area near residential blocks causing foul smell daily.',
       latitude: 26.9022, longitude: 75.8152, createdAt: daysAgo(2), updatedAt: daysAgo(2),
@@ -483,7 +484,7 @@ describe('Phase 5A.1 — Recurring Issue Intelligence', () => {
       geographicConfidence: 0.12,
       dataIntegrityStatus: 'unverified_coords',
     });
-    seed({
+    await seed({
       title: 'Waste pile dumped beside colony road',
       description: 'Waste pile dumped beside colony road near homes attracting flies and stray cattle.',
       latitude: 26.9018, longitude: 75.8148, createdAt: daysAgo(3), updatedAt: daysAgo(3),

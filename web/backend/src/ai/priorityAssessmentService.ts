@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import type { ScipDatabase } from '../db/database.js';
+import type { ScipStore } from '../db/store.js';
 import { assessPriority, type PriorityAssessmentResult } from './priorityEngine.js';
 
 export interface PriorityAssessmentRecord {
@@ -20,13 +20,20 @@ export interface PriorityAssessmentRecord {
 }
 
 export class PriorityAssessmentService {
-  constructor(private readonly db: ScipDatabase) {}
+  constructor(private readonly db: ScipStore) {}
 
-  assessReport(reportId: string): PriorityAssessmentRecord {
-    const report = this.db.getReportById(reportId);
+  async assessReport(reportId: string): Promise<PriorityAssessmentRecord> {
+    const report = await this.db.getReportById(reportId);
     if (!report) throw new Error('Report not found');
 
-    const severity = report.urgency === 'critical' ? 'critical' : report.urgency === 'high' ? 'high' : report.urgency === 'medium' ? 'medium' : 'low';
+    const severity =
+      report.urgency === 'critical'
+        ? 'critical'
+        : report.urgency === 'high'
+          ? 'high'
+          : report.urgency === 'medium'
+            ? 'medium'
+            : 'low';
     const result: PriorityAssessmentResult = assessPriority({
       text: `${report.title} ${report.description}`,
       category: report.category,
@@ -39,7 +46,7 @@ export class PriorityAssessmentService {
     });
 
     const id = `PA-${Date.now()}-${crypto.randomInt(100, 999)}`;
-    this.db.savePriorityAssessment({
+    await this.db.savePriorityAssessment({
       id,
       reportId,
       priority: result.priority,
@@ -55,7 +62,7 @@ export class PriorityAssessmentService {
       reviewStatus: 'pending',
     });
 
-    const saved = this.db.getLatestPriorityAssessment(reportId);
+    const saved = await this.db.getLatestPriorityAssessment(reportId);
     return {
       id,
       reportId,
@@ -74,8 +81,8 @@ export class PriorityAssessmentService {
     };
   }
 
-  getLatest(reportId: string): PriorityAssessmentRecord | null {
-    const row = this.db.getLatestPriorityAssessment(reportId);
+  async getLatest(reportId: string): Promise<PriorityAssessmentRecord | null> {
+    const row = await this.db.getLatestPriorityAssessment(reportId);
     if (!row) return null;
     return {
       id: String(row.id),
@@ -95,8 +102,9 @@ export class PriorityAssessmentService {
     };
   }
 
-  getHistory(reportId: string): PriorityAssessmentRecord[] {
-    return this.db.listPriorityAssessments(reportId).map((row) => ({
+  async getHistory(reportId: string): Promise<PriorityAssessmentRecord[]> {
+    const rows = await this.db.listPriorityAssessments(reportId);
+    return rows.map((row) => ({
       id: String(row.id),
       reportId: String(row.report_id),
       priority: String(row.priority),

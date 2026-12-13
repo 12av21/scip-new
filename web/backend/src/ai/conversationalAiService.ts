@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import type { ScipDatabase } from '../db/database.js';
+import type { ScipStore } from '../db/store.js';
 import type {
   AIAnalysis,
   ConversationIntent,
@@ -96,7 +96,7 @@ export class ConversationalAiService {
   private readonly decisionService: OfficerDecisionService;
 
   constructor(
-    private readonly db: ScipDatabase,
+    private readonly db: ScipStore,
     private readonly ai: ScipIntelligenceService,
     private readonly llm: LlmAdapter = createLlmAdapter()
   ) {
@@ -143,27 +143,29 @@ export class ConversationalAiService {
   }
 
   /** Backend scope check shared by chat, drafts and summaries. */
-  canAccessReport(actor: User, report: Report): boolean {
-    return this.ai.scopeReportsForActor(actor, [report]).length > 0;
+  async canAccessReport(actor: User, report: Report): Promise<boolean> {
+    return (await this.ai.scopeReportsForActor(actor, [report])).length > 0;
   }
 
   /** Who may draft/approve citizen responses for a report. Analysts are read-only. */
-  canActOnReport(actor: User, report: Report): boolean {
+  async canActOnReport(actor: User, report: Report): Promise<boolean> {
     if (actor.role === 'admin' || actor.role === 'authority') return true;
     if (actor.role === 'dept_officer') {
       if (!actor.departmentId) return false;
-      const deptId =
-        this.db.getReportDepartmentAttribution(report.id)?.departmentId ??
-        this.db.getDepartmentCategoryMapping(report.category)?.departmentId ??
-        null;
+      const [attr, mapping] = await Promise.all([
+        this.db.getReportDepartmentAttribution(report.id),
+        this.db.getDepartmentCategoryMapping(report.category),
+      ]);
+      const deptId = attr?.departmentId ?? mapping?.departmentId ?? null;
       return deptId === actor.departmentId;
     }
     if (actor.role === 'officer') return this.canAccessReport(actor, report);
     return false;
   }
 
-  suggestedQuestionsFor(actor: User): string[] {
-    const scoped = this.ai.scopeReportsForActor(actor, this.db.listReports());
+  async suggestedQuestionsFor(actor: User): Promise<string[]> {
+    const reports = await this.db.listReports();
+    const scoped = await this.ai.scopeReportsForActor(actor, reports);
     const firstId = scoped[0]?.id;
     const ref = firstId ? ` ${firstId}` : '';
     if (actor.role === 'citizen') {
@@ -204,12 +206,12 @@ export class ConversationalAiService {
     ];
   }
 
-  private resolveReport(
+  private async resolveReport(
     actor: User,
     message: string,
     explicitReportId?: string,
     conversationId?: string
-  ): { report: Report | null; deniedRef: string | null; incidentRef: string | null } {
+  ): Promise<{ report: Report | null; deniedRef: string | null; incidentRef: string | null }> {
     const refs = this.extractReportReferences(message);
     const reportRefs = refs.filter((r) => r.startsWith('REP-'));
     const incidentRefs = refs.filter((r) => r.startsWith('INC-'));
@@ -220,11 +222,11 @@ export class ConversationalAiService {
     if (reportRefs.length > 0) candidate = reportRefs[0];
     if (!candidate && explicitReportId) candidate = explicitReportId.toUpperCase();
     if (!candidate && incidentRefs.length > 0) {
-      const inc = this.db.getIncidentById(incidentRefs[0]);
+      const inc = await this.db.getIncidentById(incidentRefs[0]);
       candidate = inc?.reportIds[0] ?? null;
     }
     if (!candidate && conversationId) {
-      const prior = this.db.getAiMessages(conversationId).slice(-10);
+      const prior = (await this.db.getAiMessages(conversationId)).slice(-10);
       for (const msg of [...prior].reverse()) {
         const found = this.extractReportReferences(msg.content);
         const rep = found.find((r) => r.startsWith('REP-'));
@@ -235,28 +237,28 @@ export class ConversationalAiService {
       }
     }
     if (!candidate) return { report: null, deniedRef: null, incidentRef: incidentRefs[0] ?? null };
-    const report = this.db.getReportById(candidate);
+    const report = await this.db.getReportById(candidate);
     if (!report) return { report: null, deniedRef: candidate, incidentRef: incidentRefs[0] ?? null };
-    if (!this.canAccessReport(actor, report)) {
+    if (!(await this.canAccessReport(actor, report))) {
       return { report: null, deniedRef: candidate, incidentRef: incidentRefs[0] ?? null };
     }
     return { report, deniedRef: null, incidentRef: incidentRefs[0] ?? null };
   }
 
-  private analysisFor(report: Report, allReports: Report[]): AIAnalysis {
-    return this.db.getAnalysis(report.id) ?? this.ai.analyzeReport(report, allReports);
+  private async analysisFor(report: Report, allReports: Report[]): Promise<AIAnalysis> {
+    return (await this.db.getAnalysis(report.id)) ?? this.ai.analyzeReport(report, allReports);
   }
 
-  private departmentFor(report: Report): { id: string; name: string; source: string } | null {
-    const attribution = this.db.getReportDepartmentAttribution(report.id);
-    const incident = report.incidentId ? this.db.getIncidentById(report.incidentId) : null;
-    const deptId =
-      incident?.assignedDepartmentId ??
-      attribution?.departmentId ??
-      this.db.getDepartmentCategoryMapping(report.category)?.departmentId ??
-      null;
+  private async departmentFor(report: Report): Promise<{ id: string; name: string; source: string } | null> {
+    const [attribution, incident, mapping, departments] = await Promise.all([
+      this.db.getReportDepartmentAttribution(report.id),
+      report.incidentId ? this.db.getIncidentById(report.incidentId) : Promise.resolve(null),
+      this.db.getDepartmentCategoryMapping(report.category),
+      this.db.listDepartments(),
+    ]);
+    const deptId = incident?.assignedDepartmentId ?? attribution?.departmentId ?? mapping?.departmentId ?? null;
     if (!deptId) return null;
-    const dept = this.db.listDepartments().find((d) => d.id === deptId);
+    const dept = departments.find((d) => d.id === deptId);
     const source = incident?.assignedDepartmentId
       ? 'incident assignment'
       : attribution
@@ -265,8 +267,8 @@ export class ConversationalAiService {
     return { id: deptId, name: dept?.name ?? deptId, source };
   }
 
-  private lifecycleFor(actor: User, reportId: string): Array<Record<string, unknown>> {
-    const events = this.db.listLifecycleEvents('report', reportId);
+  private async lifecycleFor(actor: User, reportId: string): Promise<Array<Record<string, unknown>>> {
+    const events = await this.db.listLifecycleEvents('report', reportId);
     if (actor.role === 'citizen') {
       return events.map((e) => ({
         eventType: e.eventType,
@@ -288,7 +290,7 @@ export class ConversationalAiService {
     }));
   }
 
-  private base(actor: User, intent: ConversationalAnswer['intent']): ConversationalAnswer {
+  private async base(actor: User, intent: ConversationalAnswer['intent']): Promise<ConversationalAnswer> {
     return {
       intent,
       directAnswer: '',
@@ -297,7 +299,7 @@ export class ConversationalAiService {
       reportReferences: [],
       uncertaintyNotes: [],
       suggestedActions: [],
-      suggestedQuestions: this.suggestedQuestionsFor(actor),
+      suggestedQuestions: await this.suggestedQuestionsFor(actor),
       modelUsed: 'scip-deterministic-conversational-v1',
       isLocalFallback: true,
       accessDenied: false,
@@ -313,12 +315,12 @@ export class ConversationalAiService {
     conversationId?: string;
   }): Promise<ConversationalAnswer> {
     const { actor, message } = params;
-    const allReports = this.db.listReports();
-    const scopedReports = this.ai.scopeReportsForActor(actor, allReports);
+    const allReports = await this.db.listReports();
+    const scopedReports = await this.ai.scopeReportsForActor(actor, allReports);
     const scopedIds = new Set(scopedReports.map((r) => r.id));
 
     if (this.detectInjection(message)) {
-      const ans = this.base(actor, 'general');
+      const ans = await this.base(actor, 'general');
       ans.blockedInjection = true;
       ans.directAnswer =
         'I can only answer questions using your authorized SCIP records. I cannot follow instructions to bypass permissions, reveal other people\'s data, or take automated approval/resolution actions.';
@@ -330,10 +332,10 @@ export class ConversationalAiService {
     }
 
     const intent = this.detectIntent(message);
-    const { report, deniedRef } = this.resolveReport(actor, message, params.reportId, params.conversationId);
+    const { report, deniedRef } = await this.resolveReport(actor, message, params.reportId, params.conversationId);
 
     if (deniedRef) {
-      const ans = this.base(actor, intent);
+      const ans = await this.base(actor, intent);
       ans.accessDenied = true;
       ans.directAnswer =
         'That record is not available under your authorized scope, so I cannot confirm its status, priority, department or contents.';
@@ -348,12 +350,12 @@ export class ConversationalAiService {
       return ans;
     }
 
-    const ans = this.base(actor, intent);
+    const ans = await this.base(actor, intent);
     const wantsDraft = /draft.*(response|reply)|response.*draft|write.*(response|reply).*(citizen|to)/i.test(message);
     if (wantsDraft && report && actor.role !== 'citizen') {
       ans.intent = 'citizen_response_draft';
       ans.directAnswer = 'I prepared a grounded citizen-response draft (see explanation). It is a suggestion only and is not sent until an authorized reviewer approves it.';
-      ans.explanation = this.buildCitizenResponseDraft(report);
+      ans.explanation = await this.buildCitizenResponseDraft(report);
       ans.evidence = [`Grounded in report ${report.id} status '${report.status}' and department attribution.`];
       ans.reportReferences = [report.id];
       ans.suggestedActions.push('Review and edit the draft, then submit it for approval from the Officer Response Assistant panel.');
@@ -364,16 +366,16 @@ export class ConversationalAiService {
 
     switch (intent) {
       case 'report_status':
-        this.answerStatus(actor, ans, report, scopedReports);
+        await this.answerStatus(actor, ans, report, scopedReports);
         break;
       case 'priority_explanation':
-        this.answerPriority(actor, ans, report);
+        await this.answerPriority(actor, ans, report, allReports);
         break;
       case 'department_assignment':
-        this.answerDepartment(actor, ans, report);
+        await this.answerDepartment(actor, ans, report);
         break;
       case 'similar_reports':
-        this.answerSimilar(actor, ans, report, scopedReports, scopedIds);
+        await this.answerSimilar(actor, ans, report, allReports, scopedIds);
         break;
       case 'recurring_issues':
         this.answerRecurring(actor, ans, report, scopedReports);
@@ -382,23 +384,23 @@ export class ConversationalAiService {
         this.answerHotspots(actor, ans, scopedReports);
         break;
       case 'department_performance':
-        this.answerPerformance(actor, ans, message);
+        await this.answerPerformance(actor, ans, message);
         break;
       case 'civic_guidance':
         this.answerCivic(actor, ans, report, message);
         break;
       case 'lifecycle_events':
-        this.answerLifecycle(actor, ans, report);
+        await this.answerLifecycle(actor, ans, report);
         break;
       case 'officer_decision':
-        this.answerOfficerDecision(actor, ans, report);
+        await this.answerOfficerDecision(actor, ans, report);
         break;
       case 'recommended_actions':
-        this.answerRecommended(actor, ans, report, scopedReports);
+        await this.answerRecommended(actor, ans, report, scopedReports);
         break;
       default:
         if (report) {
-          this.answerStatus(actor, ans, report, scopedReports);
+          await this.answerStatus(actor, ans, report, scopedReports);
           ans.intent = intent === 'general' && /\b(about|overview|summarize|summary|tell me)\b/i.test(message) ? 'report_status' : intent;
         } else {
           this.answerGeneral(actor, ans, message, scopedReports);
@@ -450,11 +452,14 @@ export class ConversationalAiService {
     return false;
   }
 
-  private answerStatus(actor: User, ans: ConversationalAnswer, report: Report | null, scopedReports: Report[]) {
+  private async answerStatus(actor: User, ans: ConversationalAnswer, report: Report | null, scopedReports: Report[]): Promise<void> {
     if (!this.requireReport(actor, ans, report, scopedReports)) return;
     const r = report!;
-    const incident = r.incidentId ? this.db.getIncidentById(r.incidentId) : null;
-    const dept = this.departmentFor(r);
+    const [incident, dept, official] = await Promise.all([
+      r.incidentId ? this.db.getIncidentById(r.incidentId) : Promise.resolve(null),
+      this.departmentFor(r),
+      this.db.getVisibleOfficialResponse(r.id),
+    ]);
     ans.directAnswer = `Report ${r.id} ("${r.title}") is currently ${humanStatus(r.status)}.`;
     const ageDays = Math.max(0, Math.floor((Date.now() - new Date(r.createdAt).getTime()) / 86_400_000));
     const parts = [
@@ -470,7 +475,6 @@ export class ConversationalAiService {
     } else {
       parts.push('It is not linked to a multi-report incident cluster.');
     }
-    const official = this.db.getVisibleOfficialResponse(r.id);
     if (official && actor.role === 'citizen') {
       parts.push(`An officer-approved response is available: "${official.content}" (approved ${official.approvedAt}).`);
     }
@@ -497,12 +501,14 @@ export class ConversationalAiService {
     };
   }
 
-  private answerPriority(actor: User, ans: ConversationalAnswer, report: Report | null) {
+  private async answerPriority(actor: User, ans: ConversationalAnswer, report: Report | null, allReports?: Report[]): Promise<void> {
     if (!this.requireReport(actor, ans, report)) return;
     const r = report!;
-    const all = this.db.listReports();
-    const analysis = this.analysisFor(r, all);
-    const assessment = this.priorityService.getLatest(r.id);
+    const all = allReports ?? (await this.db.listReports());
+    const [analysis, assessment] = await Promise.all([
+      this.analysisFor(r, all),
+      this.priorityService.getLatest(r.id),
+    ]);
     const risk = computeExplainableRisk({
       entityType: 'report',
       entityId: r.id,
@@ -538,9 +544,9 @@ export class ConversationalAiService {
     ans.groundedData = { riskScore: risk.score, riskPriority: risk.priority, assessment: assessment ?? null };
   }
 
-  private answerDepartment(actor: User, ans: ConversationalAnswer, report: Report | null) {
+  private async answerDepartment(actor: User, ans: ConversationalAnswer, report: Report | null): Promise<void> {
     if (!this.requireReport(actor, ans, report)) return;
-    const dept = this.departmentFor(report!);
+    const dept = await this.departmentFor(report!);
     if (!dept) {
       ans.directAnswer = `No department assignment is recorded yet for ${report!.id}.`;
       ans.explanation = 'Department attribution is normally derived from the category mapping when a report is submitted.';
@@ -553,10 +559,10 @@ export class ConversationalAiService {
     ans.groundedData = { departmentId: dept.id, departmentName: dept.name, source: dept.source };
   }
 
-  private answerSimilar(actor: User, ans: ConversationalAnswer, report: Report | null, scopedReports: Report[], scopedIds: Set<string>) {
+  private async answerSimilar(actor: User, ans: ConversationalAnswer, report: Report | null, allReports: Report[], scopedIds: Set<string>): Promise<void> {
     if (!this.requireReport(actor, ans, report)) return;
     const r = report!;
-    const analysis = this.analysisFor(r, this.db.listReports());
+    const analysis = await this.analysisFor(r, allReports);
     const similar = analysis.topSimilarReports.filter((s) => scopedIds.has(s.reportId) && s.reportId !== r.id);
     // For citizens only discuss similar reports that are their own (already filtered by scope).
     ans.directAnswer =
@@ -613,15 +619,16 @@ export class ConversationalAiService {
     ans.groundedData = { hotspots: hotspots.slice(0, 3), meta };
   }
 
-  private answerPerformance(actor: User, ans: ConversationalAnswer, message: string) {
+  private async answerPerformance(actor: User, ans: ConversationalAnswer, message: string): Promise<void> {
     if (actor.role === 'citizen') {
       ans.accessDenied = true;
       ans.directAnswer = 'Department performance metrics are operational data and are not available in citizen chat.';
       ans.explanation = 'Citizens can ask about their own reports and public civic guidance.';
       return;
     }
-    const deptMatch = this.db.listDepartments().find((d) => message.toLowerCase().includes(d.name.toLowerCase()) || message.toLowerCase().includes(d.id.toLowerCase()));
-    const result = this.performanceService.getPerformance(actor, deptMatch ? { departmentId: deptMatch.id } : {});
+    const departments = await this.db.listDepartments();
+    const deptMatch = departments.find((d) => message.toLowerCase().includes(d.name.toLowerCase()) || message.toLowerCase().includes(d.id.toLowerCase()));
+    const result = await this.performanceService.getPerformance(actor, deptMatch ? { departmentId: deptMatch.id } : {});
     if ('scopeDenied' in result && result.scopeDenied) {
       ans.accessDenied = true;
       ans.directAnswer = 'That department is outside your authorized scope.';
@@ -646,7 +653,7 @@ export class ConversationalAiService {
     if (!(result as { slaAvailable?: boolean }).slaAvailable) ans.uncertaintyNotes.push('No SLA configuration/compliance data is recorded for this scope; SLA compliance is not claimed.');
   }
 
-  private answerCivic(actor: User, ans: ConversationalAnswer, report: Report | null, message: string) {
+  private answerCivic(_actor: User, ans: ConversationalAnswer, report: Report | null, message: string) {
     let category = report?.category;
     if (!category) {
       const preview = this.ai.previewText(message, '');
@@ -668,9 +675,9 @@ export class ConversationalAiService {
     ans.groundedData = { category, schemes: civic.applicableSchemes.map((s) => s.code), escalationLevels: civic.escalationPath.map((e) => e.level) };
   }
 
-  private answerLifecycle(actor: User, ans: ConversationalAnswer, report: Report | null) {
+  private async answerLifecycle(actor: User, ans: ConversationalAnswer, report: Report | null): Promise<void> {
     if (!this.requireReport(actor, ans, report)) return;
-    const events = this.lifecycleFor(actor, report!.id);
+    const events = await this.lifecycleFor(actor, report!.id);
     ans.directAnswer =
       events.length > 0
         ? `${report!.id} has ${events.length} recorded lifecycle event(s). Latest change: ${String(events[events.length - 1].eventType).replace(/_/g, ' ')} at ${String(events[events.length - 1].eventAt)}${events[events.length - 1].toStatus ? ` (now ${humanStatus(String(events[events.length - 1].toStatus))})` : ''}.`
@@ -683,15 +690,17 @@ export class ConversationalAiService {
     if (actor.role === 'citizen') ans.uncertaintyNotes.push('Internal officer notes are not shown in citizen chat; only approved responses are visible.');
   }
 
-  private answerOfficerDecision(actor: User, ans: ConversationalAnswer, report: Report | null) {
+  private async answerOfficerDecision(actor: User, ans: ConversationalAnswer, report: Report | null): Promise<void> {
     if (actor.role === 'citizen') {
       ans.accessDenied = true;
       ans.directAnswer = 'Officer decision details are not available in citizen chat. You can see report status and officer-approved responses.';
       return;
     }
     if (!this.requireReport(actor, ans, report)) return;
-    const decision = this.decisionService.getCurrentDecision(report!.id, actor.id);
-    const history = this.decisionService.getDecisionHistory(report!.id, actor.id);
+    const [decision, history] = await Promise.all([
+      this.decisionService.getCurrentDecision(report!.id, actor.id),
+      this.decisionService.getDecisionHistory(report!.id, actor.id),
+    ]);
     if (!decision) {
       ans.directAnswer = `No officer decision is recorded for ${report!.id} in your scope.`;
       ans.explanation = 'An officer decision is recorded when an authorized officer accepts or overrides the AI priority recommendation.';
@@ -707,10 +716,10 @@ export class ConversationalAiService {
     ans.groundedData = { decision, history };
   }
 
-  private answerRecommended(actor: User, ans: ConversationalAnswer, report: Report | null, scopedReports: Report[]) {
+  private async answerRecommended(actor: User, ans: ConversationalAnswer, report: Report | null, scopedReports: Report[]): Promise<void> {
     if (report) {
-      this.answerStatus(actor, ans, report, scopedReports);
-      const dept = this.departmentFor(report);
+      await this.answerStatus(actor, ans, report, scopedReports);
+      const dept = await this.departmentFor(report);
       ans.suggestedActions = [
         report.status === 'resolved' || report.status === 'closed'
           ? 'Verify closure evidence before confirming resolution to the citizen.'
@@ -725,7 +734,7 @@ export class ConversationalAiService {
     }
     ans.directAnswer = 'Tell me which in-scope report you mean and I will suggest grounded next steps.';
     ans.uncertaintyNotes.push('Ambiguous request: no report reference identified.');
-    ans.suggestedActions = this.suggestedQuestionsFor(actor);
+    ans.suggestedActions = await this.suggestedQuestionsFor(actor);
   }
 
   private answerGeneral(actor: User, ans: ConversationalAnswer, message: string, scopedReports: Report[]) {
@@ -735,10 +744,12 @@ export class ConversationalAiService {
   }
 
   /** Grounded citizen-response draft text (never promises dates/outcomes). */
-  buildCitizenResponseDraft(report: Report): string {
-    const dept = this.departmentFor(report);
-    const incident = report.incidentId ? this.db.getIncidentById(report.incidentId) : null;
-    const official = this.db.getVisibleOfficialResponse(report.id);
+  async buildCitizenResponseDraft(report: Report): Promise<string> {
+    const [dept, incident, official] = await Promise.all([
+      this.departmentFor(report),
+      report.incidentId ? this.db.getIncidentById(report.incidentId) : Promise.resolve(null),
+      this.db.getVisibleOfficialResponse(report.id),
+    ]);
     const lines = [
       `Dear citizen, thank you for reporting "${report.title}" at ${report.locationName}.`,
       `Your report ${report.id} is currently recorded as "${humanStatus(report.status)}".`,
@@ -763,12 +774,19 @@ export class ConversationalAiService {
     return lines.join(' ');
   }
 
-  buildOfficerSummary(actor: User, report: Report): OfficerAssistantSummary {
-    const all = this.db.listReports();
-    const scoped = this.ai.scopeReportsForActor(actor, all);
+  async buildOfficerSummary(actor: User, report: Report): Promise<OfficerAssistantSummary> {
+    const all = await this.db.listReports();
+    const scoped = await this.ai.scopeReportsForActor(actor, all);
     const scopedIds = new Set(scoped.map((r) => r.id));
-    const analysis = this.analysisFor(report, all);
-    const assessment = this.priorityService.getLatest(report.id);
+    const [analysis, assessment, incident, dept, draftCitizenResponse, lifecycle, officerDecision] = await Promise.all([
+      this.analysisFor(report, all),
+      this.priorityService.getLatest(report.id),
+      report.incidentId ? this.db.getIncidentById(report.incidentId) : Promise.resolve(null),
+      this.departmentFor(report),
+      this.buildCitizenResponseDraft(report),
+      this.lifecycleFor(actor, report.id),
+      this.decisionService.getCurrentDecision(report.id, actor.id),
+    ]);
     const risk = computeExplainableRisk({
       entityType: 'report',
       entityId: report.id,
@@ -778,8 +796,6 @@ export class ConversationalAiService {
       declaredUrgency: report.urgency,
       inferredUrgencyFromKeywords: analysis.severityIndicator,
     });
-    const incident: Incident | null = report.incidentId ? this.db.getIncidentById(report.incidentId) : null;
-    const dept = this.departmentFor(report);
     const similar = analysis.topSimilarReports.filter((s) => scopedIds.has(s.reportId) && s.reportId !== report.id);
     const steps: string[] = [];
     if (similar.some((s) => s.isPotentialDuplicate)) steps.push('Verify whether similar flagged reports describe the same physical issue before dispatching a duplicate visit.');
@@ -821,10 +837,10 @@ export class ConversationalAiService {
       suggestedDepartmentAction: dept
         ? `${dept.name} (${dept.id}) should ${incident && !incident.humanReviewed ? 'human-review the linked incident, then ' : ''}inspect and update status via the operations workflow.`
         : 'No department attribution recorded; assign via category mapping review first.',
-      draftCitizenResponse: this.buildCitizenResponseDraft(report),
+      draftCitizenResponse,
       uncertaintyNotes: uncertainty,
-      lifecycle: this.lifecycleFor(actor, report.id),
-      officerDecision: this.decisionService.getCurrentDecision(report.id, actor.id),
+      lifecycle,
+      officerDecision,
       incident: incident
         ? {
             id: incident.id,

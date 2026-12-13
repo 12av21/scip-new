@@ -100,4 +100,4 @@ See [`docs/SCIP_STAGING_DEPLOYMENT.md`](./SCIP_STAGING_DEPLOYMENT.md) for revers
   - Typecheck & build all web: `npm --prefix web/backend run typecheck && npm --prefix web/backend run build && npm --prefix web/frontend run typecheck && npm --prefix web/frontend run build`
   - Android debug & release APKs: `gradle :app:assembleDebug` / `gradle :app:assembleRelease`
   - Export SQLite to PostgreSQL SQL + manifest: `npm --prefix web/backend run db:export-pg -- --source <sqlite> --out <sql>`
-  - PostgreSQL is not an operational runtime adapter. Do not configure `DATABASE_URL` or run `db:verify-pg`; the current PostgreSQL schema is incomplete and its verification script applies that schema.
+  - Isolated PostgreSQL validation (PG 15+ host): `DATABASE_URL="postgresql://..." npm --prefix web/backend run db:verify-pg`

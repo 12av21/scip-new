@@ -11,7 +11,7 @@ import type {
   User,
 } from '../models/types.js';
 import { REPORT_CATEGORIES } from '../models/types.js';
-import type { ScipDatabase } from '../db/database.js';
+import type { ScipStore } from '../db/store.js';
 import { ADMIN_LOCALITIES } from '../db/seedData.js';
 import { classifyReport, determineSeverity, extractEntities } from './classifier.js';
 import { findSimilarAndDuplicateReports } from './duplicateDetector.js';
@@ -24,7 +24,7 @@ export class ScipIntelligenceService {
   private vectorizer = new TfIdfVectorizer();
   private fittedSize = -1;
 
-  constructor(private readonly db?: ScipDatabase) {}
+  constructor(private readonly db?: ScipStore) {}
 
   public ensureFitted(reports: Report[]): void {
     if (reports.length === this.fittedSize && this.fittedSize > 0) return;
@@ -190,17 +190,17 @@ export class ScipIntelligenceService {
    * Permission-checked Decision Support Agent:
    * Strictly filters visible reports and incidents according to the authenticated caller's role & department.
    */
-  public generateAgentBriefing(params: {
+  public async generateAgentBriefing(params: {
     query: string;
     actor: User;
     allReports: Report[];
     allIncidents: Incident[];
-  }): AgentBriefing {
+  }): Promise<AgentBriefing> {
     const { query, actor, allReports, allIncidents } = params;
     const t0 = Date.now();
 
     // Enforce RBAC + Department scoping inside backend tool execution
-    const scopedReports = this.scopeReportsForActor(actor, allReports);
+    const scopedReports = await this.scopeReportsForActor(actor, allReports);
     const scopedIncidents = this.scopeIncidentsForActor(actor, allIncidents);
     this.ensureFitted(scopedReports.length > 0 ? scopedReports : allReports);
 
@@ -312,35 +312,43 @@ export class ScipIntelligenceService {
     };
   }
 
-  public scopeReportsForActor(actor: User, reports: Report[]): Report[] {
+  public async scopeReportsForActor(actor: User, reports: Report[]): Promise<Report[]> {
     if (actor.role === 'citizen') {
       return reports.filter((r) => r.citizenId === actor.id);
     }
     if (actor.role === 'dept_officer') {
       if (!actor.departmentId) return [];
+      const [dbMappings, dbAttributions] = this.db
+        ? await Promise.all([
+            this.db.listDepartmentCategoryMappings(),
+            this.db.listReportDepartmentAttributions(),
+          ])
+        : [null, null];
       const mappings = new Map(
-        (this.db?.listDepartmentCategoryMappings() ?? REPORT_CATEGORIES.map((category) => ({
-          category: category.displayName,
-          departmentId: category.deptId,
-        }))).map((mapping) => [mapping.category, mapping.departmentId])
+        (
+          dbMappings ??
+          REPORT_CATEGORIES.map((category) => ({
+            category: category.displayName,
+            departmentId: category.deptId,
+          }))
+        ).map((mapping) => [mapping.category, mapping.departmentId])
       );
       const attributions = new Map(
-        (this.db?.listReportDepartmentAttributions() ?? []).map((attribution) => [
-          attribution.reportId,
-          attribution.departmentId,
-        ])
+        (dbAttributions ?? []).map((attribution) => [attribution.reportId, attribution.departmentId])
       );
-      return reports.filter((report) =>
-        (attributions.get(report.id) ?? mappings.get(report.category)) === actor.departmentId
+      return reports.filter(
+        (report) => (attributions.get(report.id) ?? mappings.get(report.category)) === actor.departmentId
       );
     }
     if (actor.role === 'officer') {
       if (!this.db) return [];
-      const incidentReports = this.db
-        .listIncidents()
+      const [incidents, decisionReports] = await Promise.all([
+        this.db.listIncidents(),
+        this.db.listOfficerDecisionReportIds(actor.id),
+      ]);
+      const incidentReports = incidents
         .filter((incident) => incident.assignedOfficerId === actor.id)
         .flatMap((incident) => incident.reportIds);
-      const decisionReports = this.db.listOfficerDecisionReportIds(actor.id);
       const assignedReports = new Set([...incidentReports, ...decisionReports]);
       return reports.filter((report) => assignedReports.has(report.id));
     }
