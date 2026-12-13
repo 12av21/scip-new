@@ -1,11 +1,18 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import cors from 'cors';
 import express from 'express';
 import { ScipIntelligenceService } from './ai/intelligenceService.js';
-import { assertValidRuntimeConfig, validateRuntimeConfig } from './config/env.js';
-import { ScipDatabase } from './db/database.js';
+import {
+  assertValidRuntimeConfig,
+  resolveDatabaseUrl,
+  validateRuntimeConfig,
+  type DbClientType,
+} from './config/env.js';
+import { ScipPostgresPool, sanitizePgErrorMessage } from './db/postgres.js';
+import { PostgresScipStore } from './db/postgresStore.js';
+import { SqliteScipStore } from './db/sqliteStore.js';
+import type { ScipStore } from './db/store.js';
 import { createAdminRoutes, createAndroidSyncRoutes } from './routes/adminAndSyncRoutes.js';
 import { createAssistantRoutes } from './routes/assistantRoutes.js';
 import { createAuthRoutes } from './routes/authRoutes.js';
@@ -16,7 +23,8 @@ import { createAuthMiddleware, createRateLimiter } from './security/auth.js';
 
 export interface CreateAppOptions {
   dbPath?: string;
-  db?: unknown;
+  dbClient?: DbClientType;
+  store?: ScipStore;
   uploadDir?: string;
   frontendDistDir?: string;
   enforceHttps?: boolean;
@@ -49,8 +57,8 @@ export function createServerErrorMiddleware(logLevel?: CreateAppOptions['logLeve
           level: 'error',
           status,
           errorName: err?.name ?? 'Error',
-          errorMessage: err?.message ?? 'Internal server error',
-          stack: err?.stack ?? undefined,
+          errorMessage: sanitizePgErrorMessage(err?.message ?? 'Internal server error'),
+          stack: err?.stack ? sanitizePgErrorMessage(err.stack) : undefined,
         })
       );
     }
@@ -59,7 +67,7 @@ export function createServerErrorMiddleware(logLevel?: CreateAppOptions['logLeve
   };
 }
 
-export function createScipApp(options: CreateAppOptions = {}) {
+export async function createScipApp(options: CreateAppOptions = {}) {
   const runtimeConfig =
     options.strictConfig === true
       ? assertValidRuntimeConfig(process.env, { strict: true })
@@ -68,12 +76,40 @@ export function createScipApp(options: CreateAppOptions = {}) {
   const enforceHttps = options.enforceHttps ?? runtimeConfig.enforceHttps;
   const logLevel = options.logLevel ?? runtimeConfig.logLevel;
 
-  const db: any = options.db ?? new ScipDatabase(options.dbPath ?? runtimeConfig.dbPath, {
-    demoSeed: runtimeConfig.demoSeedEnabled,
-    seedSampleData: runtimeConfig.nodeEnv !== 'production' || runtimeConfig.demoSeedEnabled,
-  });
+  const selectedClient: DbClientType =
+    options.store?.engine ?? options.dbClient ?? (options.dbPath ? 'sqlite' : runtimeConfig.dbClient);
+
+  let db: ScipStore;
+  if (options.store) {
+    db = options.store;
+    await db.init();
+  } else if (selectedClient === 'postgres') {
+    const databaseUrl = resolveDatabaseUrl(process.env);
+    const pg = new ScipPostgresPool({
+      connectionString: databaseUrl,
+      max: runtimeConfig.pgPoolMax,
+      connectionTimeoutMillis: runtimeConfig.pgConnectTimeoutMs,
+      queryTimeoutMillis: runtimeConfig.pgQueryTimeoutMs,
+      idleTimeoutMillis: runtimeConfig.pgIdleTimeoutMs,
+      sslMode: runtimeConfig.pgSslMode,
+      sslRejectUnauthorized: runtimeConfig.pgSslRejectUnauthorized,
+      logLevel,
+    });
+    const pgStore = new PostgresScipStore(pg);
+    try {
+      await pgStore.init();
+    } catch (err) {
+      await pg.close().catch(() => {});
+      throw new Error(`PostgreSQL initialization failed: ${sanitizePgErrorMessage(err)}`);
+    }
+    db = pgStore;
+  } else {
+    db = new SqliteScipStore(options.dbPath ?? runtimeConfig.dbPath);
+    await db.init();
+  }
+
   const ai = new ScipIntelligenceService(db);
-  ai.ensureFitted(db.listReports());
+  ai.ensureFitted(await db.listReports());
 
   const { requireAuth, requireRole } = createAuthMiddleware(db);
   const authRateLimiter = createRateLimiter(60_000, 30);
@@ -163,6 +199,7 @@ export function createScipApp(options: CreateAppOptions = {}) {
       setHeaders: (res) => {
         res.setHeader('X-Content-Type-Options', 'nosniff');
         res.setHeader('Content-Disposition', 'inline');
+        res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
       },
     })
   );
@@ -191,7 +228,7 @@ export function createScipApp(options: CreateAppOptions = {}) {
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Vary', 'Origin');
     }
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, PUT, DELETE');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, PUT, DELETE, OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
 
     if (req.method === 'OPTIONS') {

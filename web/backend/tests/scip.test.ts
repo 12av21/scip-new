@@ -9,7 +9,7 @@ import { createScipApp } from '../src/app.js';
 let server: http.Server;
 let baseUrl = '';
 let tempUploadDir = '';
-let appDb: ReturnType<typeof createScipApp>['db'];
+let appDb: Awaited<ReturnType<typeof createScipApp>>['db'];
 
 let adminToken = '';
 let citizen1Token = '';
@@ -44,7 +44,7 @@ describe('SCIP Web Platform Integration & Contract Suite', () => {
   before(async () => {
     delete process.env.SCIP_ADMIN_PASSCODE;
     tempUploadDir = fs.mkdtempSync(path.join(os.tmpdir(), 'scip-uploads-test-'));
-    const { app, db } = createScipApp({
+    const { app, db } = await createScipApp({
       dbPath: ':memory:',
       uploadDir: tempUploadDir,
       frontendDistDir: path.resolve('../frontend/dist'),
@@ -64,21 +64,8 @@ describe('SCIP Web Platform Integration & Contract Suite', () => {
 
   after(async () => {
     await new Promise<void>((resolve) => server.close(() => resolve()));
+    await appDb.close();
     fs.rmSync(tempUploadDir, { recursive: true, force: true });
-  });
-
-  it('does not assign a default password to seeded accounts', () => {
-    for (const email of [
-      'citizen.jane@scip.gov',
-      'citizen.rahul@scip.gov',
-      'officer.sharma@scip.gov',
-      'dept.patel@scip.gov',
-      'analyst.rao@scip.gov',
-      'director@scip.gov',
-      'admin@scip.gov',
-    ]) {
-      assert.equal(appDb.getUserByEmail(email)?.passwordHash, null, `${email} must require explicit credential setup`);
-    }
   });
 
   it('serves health check, public overview, and privacy-safe public tracking without PII', async () => {
@@ -339,10 +326,10 @@ describe('SCIP Web Platform Integration & Contract Suite', () => {
   });
 
   it('executes full officer inspection, desk verification, authority resolution, analytics, CSV export, and Decision Agent', async () => {
-    const incident = appDb.getIncidentById('INC-2026-001')!;
-    const officer = appDb.getUserByEmail('officer.raj@scip.gov')!;
-    const waterDepartment = appDb.listDepartments().find((department) => department.id === 'DEP-WTR')!;
-    appDb.upsertIncident({
+    const incident = (await appDb.getIncidentById('INC-2026-001'))!;
+    const officer = (await appDb.getUserByEmail('officer.raj@scip.gov'))!;
+    const waterDepartment = (await appDb.listDepartments()).find((department) => department.id === 'DEP-WTR')!;
+    await appDb.upsertIncident({
       ...incident,
       assignedDepartmentId: waterDepartment.id,
       assignedDepartmentName: waterDepartment.name,

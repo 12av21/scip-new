@@ -7,7 +7,7 @@ import { after, before, beforeEach, afterEach, describe, it } from 'node:test';
 import { createScipApp } from '../src/app.js';
 import { ConversationalAiService } from '../src/ai/conversationalAiService.js';
 import { GeminiLlmAdapter, validateLlmText } from '../src/ai/llmAdapter.js';
-import type { ScipDatabase } from '../src/db/database.js';
+import type { ScipStore } from '../src/db/store.js';
 import type { Report } from '../src/models/types.js';
 
 const mockRes = (status: number, body: unknown) =>
@@ -239,8 +239,8 @@ describe('Phase 6.1 — NLU intent understanding and service consistency', () =>
   let server: http.Server;
   let baseUrl = '';
   let tempUploadDir = '';
-  let db: ScipDatabase;
-  let ai: ReturnType<typeof createScipApp>['ai'];
+  let db: ScipStore;
+  let ai: Awaited<ReturnType<typeof createScipApp>>['ai'];
   let service: ConversationalAiService;
   let citizenToken = '';
   let citizenBToken = '';
@@ -264,7 +264,7 @@ describe('Phase 6.1 — NLU intent understanding and service consistency', () =>
 
   const daysAgo = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString();
   let seq = 0;
-  function seed(overrides: Partial<Report>): Report {
+  async function seed(overrides: Partial<Report>): Promise<Report> {
     seq += 1;
     const report: Report = {
       id: `REP-P61-${String(seq).padStart(3, '0')}`,
@@ -299,8 +299,8 @@ describe('Phase 6.1 — NLU intent understanding and service consistency', () =>
       updatedAt: daysAgo(1),
       ...overrides,
     };
-    db.upsertReport(report);
-    db.upsertReportDepartmentAttribution({ reportId: report.id, departmentId: 'DEP-WTR', source: 'manual', migrationDerived: false });
+    await db.upsertReport(report);
+    await db.upsertReportDepartmentAttribution({ reportId: report.id, departmentId: 'DEP-WTR', source: 'manual', migrationDerived: false });
     return report;
   }
 
@@ -309,7 +309,7 @@ describe('Phase 6.1 — NLU intent understanding and service consistency', () =>
     delete process.env.GEMINI_API_KEY;
     process.env.SCIP_LLM_PROVIDER = 'none';
     tempUploadDir = fs.mkdtempSync(path.join(os.tmpdir(), 'scip-p61-test-'));
-    const created = createScipApp({ dbPath: ':memory:', uploadDir: tempUploadDir, frontendDistDir: path.resolve('../frontend/dist') });
+    const created = await createScipApp({ dbPath: ':memory:', uploadDir: tempUploadDir, frontendDistDir: path.resolve('../frontend/dist') });
     db = created.db;
     ai = created.ai;
     service = new ConversationalAiService(db, ai);
@@ -347,9 +347,9 @@ describe('Phase 6.1 — NLU intent understanding and service consistency', () =>
     assert.equal(login.status, 200);
     deptToken = login.data.token;
 
-    repA = seed({});
-    repB = seed({ citizenId: citizenBId, citizenName: 'Citizen B', citizenEmail: 'citizen.b@p61.test' });
-    db.recordLifecycleEvent({
+    repA = await seed({});
+    repB = await seed({ citizenId: citizenBId, citizenName: 'Citizen B', citizenEmail: 'citizen.b@p61.test' });
+    await db.recordLifecycleEvent({
       entityType: 'report',
       entityId: repA.id,
       eventType: 'report_status_changed',
@@ -367,6 +367,7 @@ describe('Phase 6.1 — NLU intent understanding and service consistency', () =>
 
   after(async () => {
     await new Promise<void>((resolve) => server.close(() => resolve()));
+    await db.close();
     fs.rmSync(tempUploadDir, { recursive: true, force: true });
   });
 
@@ -448,7 +449,7 @@ describe('Phase 6.1 — NLU intent understanding and service consistency', () =>
       },
     } as any;
     const svc = new ConversationalAiService(db, ai, spy);
-    const actor = db.stripAuth(db.getUserById(citizenAId)!);
+    const actor = db.stripAuth((await db.getUserById(citizenAId))!);
     const answer = await svc.answer({ actor, message: `What is the status of report ${repB.id}?` });
     assert.equal(answer.accessDenied, true);
     assert.equal(calls, 0);
@@ -464,7 +465,7 @@ describe('Phase 6.1 — NLU intent understanding and service consistency', () =>
     } as any;
     const svcGood = new ConversationalAiService(db, ai, good);
     const svcBase = new ConversationalAiService(db, ai);
-    const actor = db.stripAuth(db.getUserById(citizenAId)!);
+    const actor = db.stripAuth((await db.getUserById(citizenAId))!);
     const msg = { actor, message: `What is the status of my report ${repA.id}?` };
     const base = await svcBase.answer(msg);
     const narrated = await svcGood.answer(msg);

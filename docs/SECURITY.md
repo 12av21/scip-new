@@ -3,7 +3,7 @@
 ## Authentication & Credential Protection
 
 - **Password Storage**: Per-user 16-byte CSPRNG salt + `crypto.scryptSync(password, salt, 64)` verified using `crypto.timingSafeEqual`.
-- **Zero Hardcoded Passwords**: Seeded accounts in `SeedData` initialize with `passwordHash = null`. First-run Super Administrator setup claims `admin@scip.gov` atomically once via `POST /api/v1/auth/bootstrap-admin`; the optional `SCIP_ADMIN_PASSCODE` is a server-side admin login override, not a bootstrap password. Citizen self-registration strictly enforces `role = 'citizen'`, ignoring any role field sent in request bodies.
+- **Zero Hardcoded Passwords**: Seeded accounts in `SeedData` initialize with `passwordHash = null`. First-run Super Administrator setup claims `admin@scip.gov` atomically once via `POST /api/v1/auth/bootstrap-admin` (or `SCIP_ADMIN_PASSCODE` env var). Citizen self-registration strictly enforces `role = 'citizen'`, ignoring any role field sent in request bodies.
 - **Session Tokens**: HMAC-SHA256 signed payloads (`sub`, `exp`, `nonce`) signed with `SCIP_TOKEN_SECRET` (or a runtime CSPRNG key). Frontend holds Bearer tokens strictly in React JS memory (never `localStorage` or `sessionStorage`).
 
 ## Access Control & Isolation

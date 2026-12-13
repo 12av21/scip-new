@@ -1,5 +1,4 @@
-import type { ScipDatabase } from '../db/database.js';
-import type { DepartmentPerformanceFilters } from '../db/database.js';
+import type { DepartmentPerformanceFilters, ScipStore } from '../db/store.js';
 import type { User } from '../models/types.js';
 
 export interface DepartmentPerformanceQuery {
@@ -31,9 +30,9 @@ function median(values: number[]): number | null {
 }
 
 export class DepartmentPerformanceService {
-  constructor(private readonly db: ScipDatabase) {}
+  constructor(private readonly db: ScipStore) {}
 
-  public getPerformance(actor: User, query: DepartmentPerformanceQuery = {}) {
+  public async getPerformance(actor: User, query: DepartmentPerformanceQuery = {}) {
     const filters: DepartmentPerformanceFilters = {
       departmentId: query.departmentId,
       category: query.category,
@@ -48,20 +47,25 @@ export class DepartmentPerformanceService {
       }
       filters.departmentId = actor.departmentId;
     } else if (actor.role === 'officer') {
-      const assignedIncidents = this.db
-        .listIncidents()
-        .filter((incident) => incident.assignedOfficerId === actor.id);
-      const reportIds = new Set(this.db.listOfficerDecisionReportIds(actor.id));
+      const [allIncidents, officerDecisionReportIds] = await Promise.all([
+        this.db.listIncidents(),
+        this.db.listOfficerDecisionReportIds(actor.id),
+      ]);
+      const assignedIncidents = allIncidents.filter((incident) => incident.assignedOfficerId === actor.id);
+      const reportIds = new Set(officerDecisionReportIds);
       for (const incident of assignedIncidents) {
         for (const reportId of incident.reportIds) reportIds.add(reportId);
       }
       filters.reportIds = Array.from(reportIds);
       filters.incidentIds = assignedIncidents.map((incident) => incident.id);
       if (query.departmentId) {
+        const attributions = await Promise.all(
+          Array.from(reportIds).map((id) => this.db.getReportDepartmentAttribution(id))
+        );
         const ownedDepartments = new Set(
           [
             ...assignedIncidents.map((incident) => incident.assignedDepartmentId),
-            ...Array.from(reportIds).map((id) => this.db.getReportDepartmentAttribution(id)?.departmentId ?? null),
+            ...attributions.map((attr) => attr?.departmentId ?? null),
           ].filter((id): id is string => Boolean(id))
         );
         if (!ownedDepartments.has(query.departmentId)) {
@@ -70,10 +74,14 @@ export class DepartmentPerformanceService {
       }
     }
 
-    const rows = this.db.getDepartmentPerformanceRows(filters);
-    const statusRows = this.db.getDepartmentPerformanceStatusRows(filters);
-    const incidentStatusRows = this.db.getDepartmentIncidentStatusRows(filters);
-    const lifecycleRows = this.db.getDepartmentLifecycleRows(filters);
+    const [rows, statusRows, incidentStatusRows, lifecycleRows, slaRows, durationRows] = await Promise.all([
+      this.db.getDepartmentPerformanceRows(filters),
+      this.db.getDepartmentPerformanceStatusRows(filters),
+      this.db.getDepartmentIncidentStatusRows(filters),
+      this.db.getDepartmentLifecycleRows(filters),
+      this.db.getDepartmentSlaPerformanceRows(filters),
+      this.db.getDepartmentFirstResponseDurations(filters),
+    ]);
     const statusesByDepartment = new Map<string, { status: string; count: number }[]>();
     for (const row of statusRows) {
       const departmentId = String(row.department_id);
@@ -96,8 +104,6 @@ export class DepartmentPerformanceService {
       lifecycleByDepartment.set(departmentId, events);
     }
 
-    const slaRows = this.db.getDepartmentSlaPerformanceRows(filters);
-    const durationRows = this.db.getDepartmentFirstResponseDurations(filters);
     const durationsByDepartment = new Map<string, number[]>();
     for (const row of durationRows) {
       const departmentId = String(row.department_id);

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Trash2 } from 'lucide-react';
-import { apiRequest } from '../lib/api';
+import { apiRequest, resolveMediaUrl } from '../lib/api';
 import type { AIAnalysis, IndiaCivicIntelligence, Report, RiskScore } from '../types';
 import {
   EmptyState,
@@ -142,7 +142,7 @@ export function CitizenReportsPage() {
                 {selected.report.images.length > 0 && (
                   <div className="grid grid-cols-4 gap-2">
                     {selected.report.images.map((src) => (
-                      <img key={src} src={src} alt="Attachment" className="rounded border border-slate-200 aspect-square object-cover" />
+                      <img key={src} src={resolveMediaUrl(src)} alt="Attachment" className="rounded border border-slate-200 aspect-square object-cover" />
                     ))}
                   </div>
                 )}

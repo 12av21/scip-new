@@ -4,7 +4,7 @@
 # Validates:
 #   1. Connection & PostgreSQL server version (>= 15 recommended)
 #   2. Canonical schema DDL execution (web/backend/src/db/postgresSchema.sql)
-#   3. Tables (30), indexes (36), CHECK constraints, foreign keys
+#   3. Tables (16), indexes (15), CHECK constraints, foreign keys
 #   4. Transaction commit & rollback isolation
 #   5. Append-only audit_logs immutability triggers (UPDATE/DELETE must fail)
 #   6. Non-destructive SQLite -> PostgreSQL export, SHA-256 verification, import
@@ -49,7 +49,7 @@ psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "SELECT version();"
 echo "[2/8] Applying canonical schema DDL inside isolated transaction..."
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f "$SCHEMA_FILE"
 
-echo "[3/8] Verifying expected tables (30) and custom indexes (36)..."
+echo "[3/8] Verifying expected tables (30) and custom indexes (35+)..."
 TABLE_COUNT="$(psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -tAc "
   SELECT count(*) FROM information_schema.tables
   WHERE table_schema = 'public' AND table_type = 'BASE TABLE';
@@ -58,9 +58,9 @@ INDEX_COUNT="$(psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -tAc "
   SELECT count(*) FROM pg_indexes
   WHERE schemaname = 'public' AND indexname LIKE 'idx_%';
 ")"
-echo "  Tables: ${TABLE_COUNT} (expected >= 30), Custom indexes: ${INDEX_COUNT} (expected >= 36)"
-test "$TABLE_COUNT" -ge 16
-test "$INDEX_COUNT" -ge 15
+echo "  Tables: ${TABLE_COUNT} (expected >= 30), Custom indexes: ${INDEX_COUNT} (expected >= 35)"
+test "$TABLE_COUNT" -ge 30
+test "$INDEX_COUNT" -ge 35
 
 echo "[4/8] Testing CHECK constraints, foreign keys, and transaction rollback..."
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
@@ -125,8 +125,14 @@ psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f "$EXPORT_SQL" >/dev/null
 
 TABLES=(
   schema_migrations departments users incidents reports ai_analyses
-  inspections notifications data_sources system_settings
-  sync_checkpoints sync_idempotency deleted_records revoked_tokens id_sequences
+  priority_assessments officer_decisions inspections notifications
+  data_sources system_settings sync_checkpoints sync_idempotency
+  deleted_records revoked_tokens id_sequences
+  department_category_mappings report_department_attributions
+  lifecycle_events assignment_history sla_configs
+  department_category_mapping_history report_department_attribution_history
+  first_human_responses ai_conversations ai_messages
+  citizen_response_drafts official_responses
 )
 for tbl in "${TABLES[@]}"; do
   PG_CNT="$(psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -tAc "SELECT count(*) FROM \"${tbl}\";")"
