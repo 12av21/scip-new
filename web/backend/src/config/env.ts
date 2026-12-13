@@ -170,7 +170,7 @@ export function validateRuntimeConfig(
     );
   }
 
-  const databaseUrl = env.DATABASE_URL?.trim() || '';
+  const databaseUrl = env.DATABASE_URL?.trim() || env.SCIP_DB_CLIENT?.trim() || '';
   const hasDatabaseUrl = databaseUrl.length > 0;
   if (hasDatabaseUrl && !/^postgres(ql)?:\/\//i.test(databaseUrl)) {
     errors.push('DATABASE_URL must start with postgres:// or postgresql:// when set.');
