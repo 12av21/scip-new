@@ -38,6 +38,8 @@ import { REQUIRED_SCIP_TABLES, runPostgresMigrations } from './postgresMigration
 import {
   DEFAULT_SYSTEM_SETTINGS,
   SEED_AUDIT_LOGS,
+  SEED_CLEAN_AUDIT_LOG,
+  SEED_CLEAN_DATA_SOURCES,
   SEED_DATA_SOURCES,
   SEED_DEPARTMENTS,
   SEED_INCIDENTS,
@@ -45,8 +47,26 @@ import {
   SEED_NOTIFICATIONS,
   SEED_REPORTS,
   SEED_USERS,
+  SYNTHETIC_DEMO_MARKERS,
 } from './seedData.js';
 import type { ScipStore, StoreHealthStatus } from './store.js';
+
+export interface PostgresStoreOptions {
+  seedDemoData?: boolean;
+}
+
+export interface PostgresSeedManifest {
+  mode: 'clean' | 'demo';
+  syntheticDemoData: boolean;
+  syntheticDemoMarkers: {
+    userIds: readonly string[];
+    reportIds: readonly string[];
+    incidentIds: readonly string[];
+    inspectionIds: readonly string[];
+    notificationIds: readonly string[];
+  };
+  initializedAt: string;
+}
 
 class ParamBuilder {
   public readonly values: (string | number)[] = [];
@@ -64,9 +84,19 @@ class ParamBuilder {
  */
 export class PostgresScipStore implements ScipStore {
   public readonly engine = 'postgres' as const;
+  public readonly seedDemoData: boolean;
   private initialized = false;
 
-  constructor(private readonly pg: ScipPostgresPool) {}
+  constructor(private readonly pg: ScipPostgresPool, options: PostgresStoreOptions = {}) {
+    const rawEnvSeed = process.env.SCIP_SEED_DEMO_DATA?.trim().toLowerCase();
+    const envDefault =
+      rawEnvSeed === 'true' || rawEnvSeed === '1'
+        ? true
+        : rawEnvSeed === 'false' || rawEnvSeed === '0'
+          ? false
+          : process.env.NODE_ENV !== 'production';
+    this.seedDemoData = options.seedDemoData ?? envDefault;
+  }
 
   public async init(): Promise<void> {
     if (this.initialized) return;
@@ -179,8 +209,18 @@ export class PostgresScipStore implements ScipStore {
     await this.pg.close();
   }
 
+  public async getSeedManifest(): Promise<PostgresSeedManifest | null> {
+    const res = await this.pg.query<{ value_json: string }>(
+      'SELECT value_json FROM system_settings WHERE key = $1',
+      ['seed_manifest']
+    );
+    return res.rows[0] ? (JSON.parse(res.rows[0].value_json) as PostgresSeedManifest) : null;
+  }
+
   private async seedIfEmpty(): Promise<void> {
+    const now = new Date().toISOString();
     await this.withTransaction(async () => {
+      // 1. Canonical municipal departments (always seeded on empty DB, never overwrites existing rows)
       const deptCountRes = await this.pg.query<{ c: string }>('SELECT COUNT(*) AS c FROM departments');
       if (Number(deptCountRes.rows[0]?.c ?? 0) === 0) {
         for (const d of SEED_DEPARTMENTS) {
@@ -205,41 +245,215 @@ export class PostgresScipStore implements ScipStore {
         }
       }
 
-      const userCountRes = await this.pg.query<{ c: string }>('SELECT COUNT(*) AS c FROM users');
-      if (Number(userCountRes.rows[0]?.c ?? 0) === 0) {
-        for (const u of SEED_USERS) {
-          const passwordHash = u.id === 'USR-AUTH-01' ? hashPassword('Authority@123') : null;
-          await this.upsertUser(u, passwordHash);
+      // 2. Optional synthetic/demo dataset (never overwrites existing users/reports, never sets an admin password)
+      if (this.seedDemoData) {
+        const userCountRes = await this.pg.query<{ c: string }>('SELECT COUNT(*) AS c FROM users');
+        if (Number(userCountRes.rows[0]?.c ?? 0) === 0) {
+          for (const u of SEED_USERS) {
+            // Admin user intentionally has null passwordHash so first-run /bootstrap-admin or SCIP_ADMIN_PASSCODE applies.
+            const passwordHash = u.id === 'USR-AUTH-01' ? hashPassword('Authority@123') : null;
+            await this.pg.query(
+              `INSERT INTO users
+                 (id, name, email, role, department_id, department_name, phone, status, email_verified, phone_verified,
+                  preferred_language, password_hash, token_not_before_ms, created_at, updated_at)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+               ON CONFLICT DO NOTHING`,
+              [
+                u.id,
+                u.name,
+                u.email,
+                u.role,
+                u.departmentId,
+                u.departmentName,
+                u.phone,
+                u.status,
+                u.emailVerified ? 1 : 0,
+                u.phoneVerified ? 1 : 0,
+                u.preferredLanguage,
+                passwordHash,
+                0,
+                u.createdAt,
+                u.updatedAt,
+              ]
+            );
+          }
         }
-      }
 
-      const reportCountRes = await this.pg.query<{ c: string }>('SELECT COUNT(*) AS c FROM reports');
-      if (Number(reportCountRes.rows[0]?.c ?? 0) === 0) {
-        for (const inc of SEED_INCIDENTS) {
-          await this.upsertIncident(inc);
+        const reportCountRes = await this.pg.query<{ c: string }>('SELECT COUNT(*) AS c FROM reports');
+        if (Number(reportCountRes.rows[0]?.c ?? 0) === 0) {
+          for (const i of SEED_INCIDENTS) {
+            await this.pg.query(
+              `INSERT INTO incidents (
+                 id, title, category_name, description, location_name, latitude, longitude, radius_meters,
+                 report_ids_json, severity_key, priority_code, confidence, geographic_confidence, evidence_confidence,
+                 status_key, is_ai_generated, human_reviewed, reviewed_by, reviewed_at, review_notes,
+                 assigned_department_id, assigned_department_name, assigned_officer_id, assigned_officer_name,
+                 resolution_notes, resolved_at, evidence_json, state_id, district_id, created_at, updated_at
+               ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31)
+               ON CONFLICT (id) DO NOTHING`,
+              [
+                i.id,
+                i.title,
+                i.category,
+                i.description,
+                i.locationName,
+                i.latitude,
+                i.longitude,
+                i.radiusMeters,
+                JSON.stringify(i.reportIds),
+                i.severity,
+                i.priority,
+                i.confidence,
+                i.geographicConfidence,
+                i.evidenceConfidence,
+                i.status,
+                i.isAIGenerated ? 1 : 0,
+                i.humanReviewed ? 1 : 0,
+                i.reviewedBy,
+                i.reviewedAt,
+                i.reviewNotes,
+                i.assignedDepartmentId,
+                i.assignedDepartmentName,
+                i.assignedOfficerId,
+                i.assignedOfficerName,
+                i.resolutionNotes,
+                i.resolvedAt,
+                JSON.stringify(i.evidence),
+                i.stateId,
+                i.districtId,
+                i.createdAt,
+                i.updatedAt,
+              ]
+            );
+          }
+          for (const r of SEED_REPORTS) {
+            await this.pg.query(
+              `INSERT INTO reports (
+                 id, title, description, category_name, subcategory, location_name, latitude, longitude,
+                 citizen_id, citizen_name, citizen_email, status_key, urgency_key, incident_id, images_json,
+                 state_id, district_id, sub_district_id, block_id, locality_id, pin_code,
+                 location_source_key, location_accuracy_meters, address, landmark,
+                 geographic_confidence, evidence_confidence, data_integrity_status, created_at, updated_at
+               ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30)
+               ON CONFLICT (id) DO NOTHING`,
+              [
+                r.id,
+                r.title,
+                r.description,
+                r.category,
+                r.subcategory,
+                r.locationName,
+                r.latitude,
+                r.longitude,
+                r.citizenId,
+                r.citizenName,
+                r.citizenEmail,
+                r.status,
+                r.urgency,
+                r.incidentId,
+                JSON.stringify(r.images),
+                r.stateId,
+                r.districtId,
+                r.subDistrictId,
+                r.blockId,
+                r.localityId,
+                r.pinCode,
+                r.locationSource,
+                r.locationAccuracyMeters,
+                r.address,
+                r.landmark,
+                r.geographicConfidence,
+                r.evidenceConfidence,
+                r.dataIntegrityStatus,
+                r.createdAt,
+                r.updatedAt,
+              ]
+            );
+          }
+          for (const insp of SEED_INSPECTIONS) {
+            await this.pg.query(
+              `INSERT INTO inspections (
+                 id, incident_id, officer_id, officer_name, verified_status, observations, checklist_json,
+                 evidence_photos_json, recommended_action, inspection_date, created_at,
+                 department_verified, department_remarks, verified_by_officer_id, verified_by_officer_name, verified_at
+               ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+               ON CONFLICT (id) DO NOTHING`,
+              [
+                insp.id,
+                insp.incidentId,
+                insp.officerId,
+                insp.officerName,
+                insp.verifiedStatus,
+                insp.observations,
+                JSON.stringify(insp.checklist),
+                JSON.stringify(insp.evidencePhotos),
+                insp.recommendedAction,
+                insp.inspectionDate,
+                insp.createdAt,
+                insp.departmentVerified ? 1 : 0,
+                insp.departmentRemarks,
+                insp.verifiedByOfficerId,
+                insp.verifiedByOfficerName,
+                insp.verifiedAt,
+              ]
+            );
+          }
+          for (const n of SEED_NOTIFICATIONS) {
+            await this.pg.query(
+              `INSERT INTO notifications
+                 (id, user_id, event_type, title, message, priority, is_read, related_entity_id, related_entity_type, created_at)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+               ON CONFLICT (id) DO NOTHING`,
+              [
+                n.id,
+                n.userId,
+                n.eventType,
+                n.title,
+                n.message,
+                n.priority,
+                n.read ? 1 : 0,
+                n.relatedEntityId,
+                n.relatedEntityType,
+                n.createdAt,
+              ]
+            );
+          }
+          for (const a of SEED_AUDIT_LOGS) {
+            await this.pg.query(
+              `INSERT INTO audit_logs (id, action, module, record_id, user_id, user_email, user_role_key, details, timestamp)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+               ON CONFLICT (id) DO NOTHING`,
+              [a.id, a.action, a.module, a.recordId, a.userId, a.userEmail, a.userRole, a.details, a.timestamp]
+            );
+          }
         }
-        for (const r of SEED_REPORTS) {
-          await this.upsertReport(r);
-        }
-        for (const insp of SEED_INSPECTIONS) {
-          await this.upsertInspection(insp);
-        }
-        for (const n of SEED_NOTIFICATIONS) {
-          await this.upsertNotification(n);
-        }
-        for (const a of SEED_AUDIT_LOGS) {
+      } else {
+        const auditCountRes = await this.pg.query<{ c: string }>('SELECT COUNT(*) AS c FROM audit_logs');
+        if (Number(auditCountRes.rows[0]?.c ?? 0) === 0) {
           await this.pg.query(
             `INSERT INTO audit_logs (id, action, module, record_id, user_id, user_email, user_role_key, details, timestamp)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
              ON CONFLICT (id) DO NOTHING`,
-            [a.id, a.action, a.module, a.recordId, a.userId, a.userEmail, a.userRole, a.details, a.timestamp]
+            [
+              SEED_CLEAN_AUDIT_LOG.id,
+              SEED_CLEAN_AUDIT_LOG.action,
+              SEED_CLEAN_AUDIT_LOG.module,
+              SEED_CLEAN_AUDIT_LOG.recordId,
+              SEED_CLEAN_AUDIT_LOG.userId,
+              SEED_CLEAN_AUDIT_LOG.userEmail,
+              SEED_CLEAN_AUDIT_LOG.userRole,
+              SEED_CLEAN_AUDIT_LOG.details,
+              now,
+            ]
           );
         }
       }
 
+      // 3. Canonical data source rows & core settings
       const srcCountRes = await this.pg.query<{ c: string }>('SELECT COUNT(*) AS c FROM data_sources');
       if (Number(srcCountRes.rows[0]?.c ?? 0) === 0) {
-        for (const s of SEED_DATA_SOURCES) {
+        const sources = this.seedDemoData ? SEED_DATA_SOURCES : SEED_CLEAN_DATA_SOURCES;
+        for (const s of sources) {
           await this.pg.query(
             `INSERT INTO data_sources (id, name, type, status, last_sync_at, record_count, notes)
              VALUES ($1, $2, $3, $4, $5, $6, $7)
@@ -258,9 +472,30 @@ export class PostgresScipStore implements ScipStore {
           `INSERT INTO system_settings (key, value_json, updated_at)
            VALUES ($1, $2, $3)
            ON CONFLICT (key) DO NOTHING`,
-          ['core', JSON.stringify(DEFAULT_SYSTEM_SETTINGS), new Date().toISOString()]
+          ['core', JSON.stringify(DEFAULT_SYSTEM_SETTINGS), now]
         );
       }
+
+      const manifest: PostgresSeedManifest = {
+        mode: this.seedDemoData ? 'demo' : 'clean',
+        syntheticDemoData: this.seedDemoData,
+        syntheticDemoMarkers: this.seedDemoData
+          ? SYNTHETIC_DEMO_MARKERS
+          : {
+              userIds: [],
+              reportIds: [],
+              incidentIds: [],
+              inspectionIds: [],
+              notificationIds: [],
+            },
+        initializedAt: now,
+      };
+      await this.pg.query(
+        `INSERT INTO system_settings (key, value_json, updated_at)
+         VALUES ($1, $2, $3)
+         ON CONFLICT (key) DO NOTHING`,
+        ['seed_manifest', JSON.stringify(manifest), now]
+      );
     });
   }
 

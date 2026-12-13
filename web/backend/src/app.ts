@@ -24,6 +24,7 @@ import { createAuthMiddleware, createRateLimiter } from './security/auth.js';
 export interface CreateAppOptions {
   dbPath?: string;
   dbClient?: DbClientType;
+  seedDemoData?: boolean;
   store?: ScipStore;
   uploadDir?: string;
   frontendDistDir?: string;
@@ -48,21 +49,22 @@ function isLoopbackHost(hostHeader: string | undefined): boolean {
  *   malformed-JSON 400), preserving existing API behavior.
  */
 export function createServerErrorMiddleware(logLevel?: CreateAppOptions['logLevel']) {
-  return (err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
-    const status = err?.status || (err?.message?.includes('CORS') ? 403 : 500);
+  return (err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    const errRecord = typeof err === 'object' && err !== null ? (err as { status?: number; name?: string; message?: string; stack?: string }) : {};
+    const status = errRecord.status || (errRecord.message?.includes('CORS') ? 403 : 500);
     if (status >= 500 && logLevel !== 'silent') {
       console.error(
         JSON.stringify({
           ts: new Date().toISOString(),
           level: 'error',
           status,
-          errorName: err?.name ?? 'Error',
-          errorMessage: sanitizePgErrorMessage(err?.message ?? 'Internal server error'),
-          stack: err?.stack ? sanitizePgErrorMessage(err.stack) : undefined,
+          errorName: errRecord.name ?? 'Error',
+          errorMessage: sanitizePgErrorMessage(errRecord.message ?? 'Internal server error'),
+          stack: errRecord.stack ? sanitizePgErrorMessage(errRecord.stack) : undefined,
         })
       );
     }
-    const message = status >= 500 ? 'Internal server error' : err?.message || 'Internal server error';
+    const message = status >= 500 ? 'Internal server error' : errRecord.message || 'Internal server error';
     res.status(status).json({ error: message });
   };
 }
@@ -95,7 +97,9 @@ export async function createScipApp(options: CreateAppOptions = {}) {
       sslRejectUnauthorized: runtimeConfig.pgSslRejectUnauthorized,
       logLevel,
     });
-    const pgStore = new PostgresScipStore(pg);
+    const pgStore = new PostgresScipStore(pg, {
+      seedDemoData: options.seedDemoData ?? runtimeConfig.seedDemoData,
+    });
     try {
       await pgStore.init();
     } catch (err) {

@@ -804,18 +804,56 @@ export const SEED_NOTIFICATIONS: Notification[] = [
 ];
 
 export const SEED_AUDIT_LOGS: AuditLog[] = [
-  { id: 'AUD-001', action: 'SYSTEM_SEED', module: 'system', recordId: null, userId: 'USR-ADMIN-01', userEmail: 'admin@scip.gov', userRole: 'admin', details: 'SCIP Shared Database initialized with canonical domain records', timestamp: '2026-10-03T06:00:00Z' },
-  { id: 'AUD-002', action: 'REPORT_CREATED', module: 'reports', recordId: 'REP-2026-001', userId: 'USR-CIT-01', userEmail: 'citizen.jane@scip.gov', userRole: 'citizen', details: 'Citizen submitted observation: Water accumulation near Sector 4 Market', timestamp: '2026-10-03T07:15:00Z' },
-  { id: 'AUD-003', action: 'AI_ANALYSIS_COMPLETED', module: 'intelligence', recordId: 'REP-2026-001', userId: 'SYSTEM_AI', userEmail: 'ai.pipeline@scip.internal', userRole: 'admin', details: 'Automated TF-IDF classification: Category Water & Drainage (confidence: 0.94)', timestamp: '2026-10-03T07:16:00Z' },
-  { id: 'AUD-004', action: 'INCIDENT_DETECTED', module: 'incidents', recordId: 'INC-2026-001', userId: 'SYSTEM_AI', userEmail: 'ai.agent@scip.internal', userRole: 'admin', details: 'DBSCAN Spatio-temporal cluster formed from 4 community reports; proposed as INC-2026-001', timestamp: '2026-10-03T08:45:00Z' },
-  { id: 'AUD-005', action: 'INCIDENT_REVIEWED', module: 'incidents', recordId: 'INC-2026-002', userId: 'USR-AUTH-01', userEmail: 'director@scip.gov', userRole: 'authority', details: 'Authority Director reviewed and confirmed AI interpretation into active work order', timestamp: '2026-10-02T19:30:00Z' },
+  { id: 'AUD-001', action: 'SYSTEM_SEED', module: 'system', recordId: null, userId: 'USR-ADMIN-01', userEmail: 'admin@scip.gov', userRole: 'admin', details: '[SYNTHETIC_DEMO] SCIP database initialized with canonical departments and synthetic demo dataset', timestamp: '2026-10-03T06:00:00Z' },
+  { id: 'AUD-002', action: 'REPORT_CREATED', module: 'reports', recordId: 'REP-2026-001', userId: 'USR-CIT-01', userEmail: 'citizen.jane@scip.gov', userRole: 'citizen', details: '[SYNTHETIC_DEMO] Citizen submitted observation: Water accumulation near Sector 4 Market', timestamp: '2026-10-03T07:15:00Z' },
+  { id: 'AUD-003', action: 'AI_ANALYSIS_COMPLETED', module: 'intelligence', recordId: 'REP-2026-001', userId: 'SYSTEM_AI', userEmail: 'ai.pipeline@scip.internal', userRole: 'admin', details: '[SYNTHETIC_DEMO] Automated TF-IDF classification: Category Water & Drainage (confidence: 0.94)', timestamp: '2026-10-03T07:16:00Z' },
+  { id: 'AUD-004', action: 'INCIDENT_DETECTED', module: 'incidents', recordId: 'INC-2026-001', userId: 'SYSTEM_AI', userEmail: 'ai.agent@scip.internal', userRole: 'admin', details: '[SYNTHETIC_DEMO] DBSCAN Spatio-temporal cluster formed from 4 community reports; proposed as INC-2026-001', timestamp: '2026-10-03T08:45:00Z' },
+  { id: 'AUD-005', action: 'INCIDENT_REVIEWED', module: 'incidents', recordId: 'INC-2026-002', userId: 'USR-AUTH-01', userEmail: 'director@scip.gov', userRole: 'authority', details: '[SYNTHETIC_DEMO] Authority Director reviewed and confirmed AI interpretation into active work order', timestamp: '2026-10-02T19:30:00Z' },
 ];
 
+export const SEED_CLEAN_AUDIT_LOG: AuditLog = {
+  id: 'AUD-CLEAN-001',
+  action: 'SYSTEM_SEED_CLEAN',
+  module: 'system',
+  recordId: null,
+  userId: 'SYSTEM_INIT',
+  userEmail: 'system@scip.internal',
+  userRole: 'admin',
+  details: 'SCIP PostgreSQL initialized in clean mode (4 canonical departments, category mappings, and settings; 0 synthetic demo records).',
+  timestamp: '2026-10-03T06:00:00Z',
+};
+
 export const SEED_DATA_SOURCES: DataSourceConfig[] = [
-  { id: 'SRC-WEB', name: 'SCIP Web Citizen & Ops Portal', type: 'citizen_web', status: 'active', lastSyncAt: '2026-10-03T08:45:00Z', recordCount: 14, notes: 'Primary React/Express web submission pipeline' },
+  { id: 'SRC-WEB', name: 'SCIP Web Citizen & Ops Portal', type: 'citizen_web', status: 'active', lastSyncAt: '2026-10-03T08:45:00Z', recordCount: 14, notes: 'Primary React/Express web submission pipeline (includes 14 synthetic demo records)' },
   { id: 'SRC-ANDROID', name: 'SCIP Android Room Sync Bridge (v1 Contract)', type: 'android_room', status: 'paused', lastSyncAt: null, recordCount: 0, notes: 'API contract ready at /api/v1/sync/*; awaiting mobile endpoint activation' },
   { id: 'SRC-HELPLINE', name: '1912 Municipal Helpline Intake', type: 'manual_import', status: 'active', lastSyncAt: '2026-10-02T19:00:00Z', recordCount: 2, notes: 'Operator-assisted emergency hotline log' },
 ];
+
+export const SEED_CLEAN_DATA_SOURCES: DataSourceConfig[] = [
+  { id: 'SRC-WEB', name: 'SCIP Web Citizen & Ops Portal', type: 'citizen_web', status: 'active', lastSyncAt: null, recordCount: 0, notes: 'Primary React/Express web submission pipeline' },
+  { id: 'SRC-ANDROID', name: 'SCIP Android Room Sync Bridge (v1 Contract)', type: 'android_room', status: 'paused', lastSyncAt: null, recordCount: 0, notes: 'API contract ready at /api/v1/sync/*; awaiting mobile endpoint activation' },
+  { id: 'SRC-HELPLINE', name: '1912 Municipal Helpline Intake', type: 'manual_import', status: 'active', lastSyncAt: null, recordCount: 0, notes: 'Operator-assisted emergency hotline log' },
+];
+
+export const SYNTHETIC_DEMO_MARKERS = {
+  userIds: SEED_USERS.map((u) => u.id),
+  reportIds: SEED_REPORTS.map((r) => r.id),
+  incidentIds: SEED_INCIDENTS.map((i) => i.id),
+  inspectionIds: SEED_INSPECTIONS.map((insp) => insp.id),
+  notificationIds: SEED_NOTIFICATIONS.map((n) => n.id),
+} as const;
+
+const SYNTHETIC_DEMO_ID_SET = new Set<string>([
+  ...SYNTHETIC_DEMO_MARKERS.userIds,
+  ...SYNTHETIC_DEMO_MARKERS.reportIds,
+  ...SYNTHETIC_DEMO_MARKERS.incidentIds,
+  ...SYNTHETIC_DEMO_MARKERS.inspectionIds,
+  ...SYNTHETIC_DEMO_MARKERS.notificationIds,
+]);
+
+export function isSyntheticDemoRecord(id: string): boolean {
+  return SYNTHETIC_DEMO_ID_SET.has(id);
+}
 
 export const DEFAULT_SYSTEM_SETTINGS: SystemSettings = {
   platformName: 'SCIP — Smart Community Intelligence Platform',

@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { Router } from 'express';
+import { Router, type RequestHandler } from 'express';
 import { z } from 'zod';
 import type { ScipStore } from '../db/store.js';
 import type { User } from '../models/types.js';
@@ -37,7 +37,7 @@ const ProfileUpdateSchema = z.object({
 
 export function createAuthRoutes(
   db: ScipStore,
-  requireAuth: (req: AuthenticatedRequest, res: any, next: any) => void
+  requireAuth: RequestHandler
 ): Router {
   const router = Router();
 

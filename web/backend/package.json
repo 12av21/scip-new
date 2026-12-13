@@ -9,6 +9,7 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "node --test --import tsx tests/**/*.test.ts",
+    "db:init-pg": "tsx src/db/initPostgres.ts",
     "db:export-pg": "tsx src/db/exportPostgresMigration.ts",
     "db:backup": "tsx src/db/backupRecovery.ts backup",
     "db:restore": "tsx src/db/backupRecovery.ts restore",

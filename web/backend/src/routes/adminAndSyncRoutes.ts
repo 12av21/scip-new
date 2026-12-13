@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { Router } from 'express';
+import { Router, type RequestHandler } from 'express';
 import { z } from 'zod';
 import { isValidPinCode } from '../ai/indiaCivicIntelligence.js';
 import type { ScipIntelligenceService } from '../ai/intelligenceService.js';
@@ -89,7 +89,7 @@ function isValidIsoTimestamp(value: string): boolean {
 
 export function createAdminRoutes(params: {
   db: ScipStore;
-  requireRole: (...roles: UserRole[]) => any;
+  requireRole: (...roles: UserRole[]) => RequestHandler;
 }): Router {
   const { db, requireRole } = params;
   const router = Router();
@@ -372,7 +372,7 @@ export function createAdminRoutes(params: {
 export function createAndroidSyncRoutes(params: {
   db: ScipStore;
   ai: ScipIntelligenceService;
-  requireAuth: (req: AuthenticatedRequest, res: any, next: any) => void;
+  requireAuth: RequestHandler;
 }): Router {
   const { db, ai, requireAuth } = params;
   const router = Router();

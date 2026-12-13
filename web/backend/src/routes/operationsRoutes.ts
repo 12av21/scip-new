@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { Router } from 'express';
+import { Router, type RequestHandler } from 'express';
 import { z } from 'zod';
 import { DepartmentPerformanceService } from '../ai/departmentPerformanceService.js';
 import type { ScipIntelligenceService } from '../ai/intelligenceService.js';
@@ -105,7 +105,7 @@ const PatchSlaConfigSchema = z.strictObject({
 export function createOperationsRoutes(params: {
   db: ScipStore;
   ai: ScipIntelligenceService;
-  requireRole: (...roles: UserRole[]) => any;
+  requireRole: (...roles: UserRole[]) => RequestHandler;
 }): Router {
   const { db, ai, requireRole } = params;
   const router = Router();

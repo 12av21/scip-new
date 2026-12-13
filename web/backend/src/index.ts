@@ -28,8 +28,10 @@ async function main(): Promise<void> {
   const { app, db } = await createScipApp({
     dbClient: config.dbClient,
     dbPath: config.dbPath,
+    seedDemoData: config.seedDemoData,
     uploadDir: config.uploadDir,
     enforceHttps: config.enforceHttps,
+    strictConfig: config.nodeEnv === 'production',
     logLevel: config.logLevel,
   });
 
@@ -46,6 +48,7 @@ async function main(): Promise<void> {
         port: config.port,
         dbEngine: db.engine,
         databaseUrlConfigured: config.hasDatabaseUrl,
+        seedDemoData: config.seedDemoData,
         schemaVersion,
         httpsEnforced: config.enforceHttps,
         corsOriginsCount: config.allowedOrigins.length,

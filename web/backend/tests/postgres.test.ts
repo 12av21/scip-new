@@ -13,6 +13,7 @@ import {
 } from '../src/db/postgres.js';
 import { REQUIRED_SCIP_TABLES, runPostgresMigrations } from '../src/db/postgresMigrations.js';
 import { PostgresScipStore } from '../src/db/postgresStore.js';
+import { initializeAndSeedPostgres } from '../src/db/initPostgres.js';
 
 describe('PostgreSQL & Neon Configuration, Fail-Closed Behavior, and Schema Verification', () => {
   it('validates SCIP_DB_CLIENT and DATABASE_URL cleanly without echoing credentials', () => {
@@ -165,6 +166,26 @@ describe('PostgreSQL & Neon Configuration, Fail-Closed Behavior, and Schema Veri
     assert.ok(sql.includes('audit_logs_no_update'));
     assert.ok(sql.includes('audit_logs_no_delete'));
   });
+
+  it('initializeAndSeedPostgres rejects missing or placeholder DATABASE_URL without leaking secrets', async () => {
+    await assert.rejects(
+      () => initializeAndSeedPostgres({}),
+      /DATABASE_URL is not set/
+    );
+
+    const secret = 'SuperSecretPgPass123';
+    await assert.rejects(
+      () =>
+        initializeAndSeedPostgres({
+          DATABASE_URL: `postgresql://neondb_owner:${secret}@your-neon-host/scip?sslmode=require`,
+        }),
+      (err: Error) => {
+        assert.match(err.message, /Invalid PostgreSQL configuration/);
+        assert.equal(err.message.includes(secret), false);
+        return true;
+      }
+    );
+  });
 });
 
 describe('Live Neon / PostgreSQL Integration Suite (requires TEST_DATABASE_URL or DATABASE_URL)', () => {
@@ -194,6 +215,15 @@ describe('Live Neon / PostgreSQL Integration Suite (requires TEST_DATABASE_URL o
     let server: http.Server | undefined;
 
     try {
+      const initSummary = await initializeAndSeedPostgres({ DATABASE_URL: livePgUrl });
+      assert.equal(initSummary.ok, true);
+      assert.equal(initSummary.schemaVersion, 5);
+      assert.equal(initSummary.presentTablesCount, 30);
+      assert.ok((initSummary.tableCounts.departments ?? 0) >= 4);
+      assert.ok((initSummary.tableCounts.users ?? 0) >= 7);
+      assert.ok((initSummary.tableCounts.reports ?? 0) >= 14);
+      assert.ok((initSummary.tableCounts.incidents ?? 0) >= 3);
+
       const { app, db } = await createScipApp({
         store,
         uploadDir,

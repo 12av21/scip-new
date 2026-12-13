@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { Router } from 'express';
+import { Router, type RequestHandler, type Response } from 'express';
 import { z } from 'zod';
 import { ConversationalAiService } from '../ai/conversationalAiService.js';
 import type { ScipIntelligenceService } from '../ai/intelligenceService.js';
@@ -85,14 +85,14 @@ function messageToWire(m: { id: string; conversationId: string; role: string; co
 export function createAssistantRoutes(params: {
   db: ScipStore;
   ai: ScipIntelligenceService;
-  requireRole: (...roles: UserRole[]) => any;
+  requireRole: (...roles: UserRole[]) => RequestHandler;
   service?: ConversationalAiService;
 }): Router {
   const { db, ai, requireRole } = params;
   const service = params.service ?? new ConversationalAiService(db, ai);
   const router = Router();
 
-  async function loadReportOr403(req: AuthenticatedRequest, res: any, reportId: string): Promise<Report | null> {
+  async function loadReportOr403(req: AuthenticatedRequest, res: Response, reportId: string): Promise<Report | null> {
     const actor = req.user!;
     const report = await db.getReportById(reportId);
     if (!report) {
@@ -107,7 +107,7 @@ export function createAssistantRoutes(params: {
     return report;
   }
 
-  async function loadDraft(req: AuthenticatedRequest, res: any, draftId: string) {
+  async function loadDraft(req: AuthenticatedRequest, res: Response, draftId: string) {
     const actor = req.user!;
     const draft = await db.getCitizenResponseDraft(draftId);
     if (!draft) {

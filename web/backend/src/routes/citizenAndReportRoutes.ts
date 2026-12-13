@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { Router } from 'express';
+import { Router, type RequestHandler } from 'express';
 import multer from 'multer';
 import { z } from 'zod';
 import { OfficerDecisionService } from '../ai/officerDecisionService.js';
@@ -112,8 +112,8 @@ export function createCitizenAndReportRoutes(params: {
   db: ScipStore;
   ai: ScipIntelligenceService;
   uploadDir: string;
-  requireAuth: (req: AuthenticatedRequest, res: any, next: any) => void;
-  submitRateLimiter: any;
+  requireAuth: RequestHandler;
+  submitRateLimiter: RequestHandler;
 }): Router {
   const { db, ai, uploadDir, requireAuth, submitRateLimiter } = params;
   const resolvedUploadDir = path.resolve(uploadDir);
