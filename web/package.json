@@ -1,0 +1,16 @@
+{
+  "name": "scip-web-platform",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Smart Community Intelligence Platform (SCIP) Web Platform complementing SCIP Android",
+  "scripts": {
+    "dev:backend": "npm --prefix backend run dev",
+    "dev:frontend": "npm --prefix frontend run dev",
+    "build": "npm --prefix backend run build && npm --prefix frontend run build",
+    "typecheck": "npm --prefix backend run typecheck && npm --prefix frontend run typecheck",
+    "test": "npm --prefix backend test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.0"
+  }
+}

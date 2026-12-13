@@ -1,0 +1,223 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import cors from 'cors';
+import express from 'express';
+import { ScipIntelligenceService } from './ai/intelligenceService.js';
+import { assertValidRuntimeConfig, validateRuntimeConfig } from './config/env.js';
+import { ScipDatabase } from './db/database.js';
+import { createAdminRoutes, createAndroidSyncRoutes } from './routes/adminAndSyncRoutes.js';
+import { createAssistantRoutes } from './routes/assistantRoutes.js';
+import { createAuthRoutes } from './routes/authRoutes.js';
+import { createCitizenAndReportRoutes } from './routes/citizenAndReportRoutes.js';
+import { createOperationsRoutes } from './routes/operationsRoutes.js';
+import { createPublicRoutes } from './routes/publicRoutes.js';
+import { createAuthMiddleware, createRateLimiter } from './security/auth.js';
+
+export interface CreateAppOptions {
+  dbPath?: string;
+  uploadDir?: string;
+  frontendDistDir?: string;
+  enforceHttps?: boolean;
+  strictConfig?: boolean;
+  logLevel?: 'silent' | 'error' | 'info';
+}
+
+function isLoopbackHost(hostHeader: string | undefined): boolean {
+  if (!hostHeader) return false;
+  const hostname = hostHeader.split(':')[0].trim().toLowerCase();
+  return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]' || hostname === '::1';
+}
+
+/**
+ * Central error middleware (Phase 5B.2):
+ * - 5xx responses are always a generic 'Internal server error' in every
+ *   environment; internal messages and stack traces never reach clients.
+ * - Diagnostics (name/message/stack) are logged server-side only, never
+ *   with request headers, bodies, credentials, tokens or PII.
+ * - Sub-500 errors keep their intentional HTTP messages (e.g. CORS 403,
+ *   malformed-JSON 400), preserving existing API behavior.
+ */
+export function createServerErrorMiddleware(logLevel?: CreateAppOptions['logLevel']) {
+  return (err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    const status = err?.status || (err?.message?.includes('CORS') ? 403 : 500);
+    if (status >= 500 && logLevel !== 'silent') {
+      console.error(
+        JSON.stringify({
+          ts: new Date().toISOString(),
+          level: 'error',
+          status,
+          errorName: err?.name ?? 'Error',
+          errorMessage: err?.message ?? 'Internal server error',
+          stack: err?.stack ?? undefined,
+        })
+      );
+    }
+    const message = status >= 500 ? 'Internal server error' : err?.message || 'Internal server error';
+    res.status(status).json({ error: message });
+  };
+}
+
+export function createScipApp(options: CreateAppOptions = {}) {
+  const runtimeConfig =
+    options.strictConfig === true
+      ? assertValidRuntimeConfig(process.env, { strict: true })
+      : validateRuntimeConfig(process.env, { strict: false }).config;
+
+  const enforceHttps = options.enforceHttps ?? runtimeConfig.enforceHttps;
+  const logLevel = options.logLevel ?? runtimeConfig.logLevel;
+
+  const db = new ScipDatabase(options.dbPath ?? runtimeConfig.dbPath);
+  const ai = new ScipIntelligenceService(db);
+  ai.ensureFitted(db.listReports());
+
+  const { requireAuth, requireRole } = createAuthMiddleware(db);
+  const authRateLimiter = createRateLimiter(60_000, 30);
+  const submitRateLimiter = createRateLimiter(60_000, 20);
+  const assistantRateLimiter = createRateLimiter(60_000, 180);
+
+  const app = express();
+  app.set('trust proxy', 1);
+  app.disable('x-powered-by');
+
+  const allowedOrigins = runtimeConfig.allowedOrigins;
+
+  // Structured request logging (never logs Authorization headers, cookies, or request bodies)
+  if (logLevel !== 'silent') {
+    app.use((req, res, next) => {
+      const requestId = crypto.randomUUID().slice(0, 8);
+      res.setHeader('X-Request-Id', requestId);
+      const start = Date.now();
+      res.on('finish', () => {
+        if (logLevel === 'error' && res.statusCode < 500) return;
+        const entry = {
+          ts: new Date().toISOString(),
+          level: res.statusCode >= 500 ? 'error' : 'info',
+          requestId,
+          method: req.method,
+          path: req.path,
+          status: res.statusCode,
+          durationMs: Date.now() - start,
+        };
+        if (res.statusCode >= 500) {
+          console.error(JSON.stringify(entry));
+        } else {
+          console.log(JSON.stringify(entry));
+        }
+      });
+      next();
+    });
+  }
+
+  // HTTPS enforcement for staging/production behind TLS termination proxy
+  if (enforceHttps) {
+    app.use((req, res, next) => {
+      const forwardedProto = req.headers['x-forwarded-proto'];
+      const proto = Array.isArray(forwardedProto)
+        ? forwardedProto[0].split(',')[0].trim().toLowerCase()
+        : (forwardedProto || '').split(',')[0].trim().toLowerCase();
+      const isSecure = req.secure || proto === 'https';
+
+      if (isSecure) {
+        res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+        next();
+        return;
+      }
+
+      // Allow internal container health probes on loopback over HTTP
+      if ((req.path === '/api/v1/health' || req.path === '/api/v1/ready') && isLoopbackHost(req.headers.host)) {
+        next();
+        return;
+      }
+
+      res.status(426).json({
+        error: 'HTTPS is required in staging/production mode. Use an https:// endpoint.',
+      });
+    });
+  }
+
+  // Security headers
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+    res.setHeader('Permissions-Policy', 'geolocation=(self), camera=(), microphone=()');
+    res.setHeader(
+      'Content-Security-Policy',
+      "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self';"
+    );
+    next();
+  });
+
+  app.use(express.json({ limit: '1mb' }));
+
+  const uploadDir = path.resolve(options.uploadDir || runtimeConfig.uploadDir);
+  fs.mkdirSync(uploadDir, { recursive: true });
+  app.use(
+    '/uploads',
+    express.static(uploadDir, {
+      setHeaders: (res) => {
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader('Content-Disposition', 'inline');
+      },
+    })
+  );
+
+  // CORS for API routes: allow configured origins plus same-origin requests
+  // (the compiled frontend is served by this same backend).
+  app.use('/api/v1', (req, res, next) => {
+    const origin = req.headers.origin;
+    const isAllowed =
+      !origin ||
+      allowedOrigins.includes(origin) ||
+      (() => {
+        try {
+          return new URL(origin).host === (req.headers.host || '').toLowerCase();
+        } catch {
+          return false;
+        }
+      })();
+
+    if (!isAllowed) {
+      res.status(403).json({ error: 'Origin not permitted by CORS policy' });
+      return;
+    }
+
+    if (origin) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+    }
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, PUT, DELETE');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+    next();
+  });
+
+  app.use('/api/v1/auth', authRateLimiter, createAuthRoutes(db, requireAuth));
+  app.use('/api/v1', createPublicRoutes(db, ai, { uploadDir, enforceHttps, nodeEnv: runtimeConfig.nodeEnv }));
+  app.use(
+    '/api/v1',
+    createCitizenAndReportRoutes({ db, ai, uploadDir, requireAuth, submitRateLimiter })
+  );
+  app.use('/api/v1/operations', requireAuth, createOperationsRoutes({ db, ai, requireRole }));
+  app.use('/api/v1/assistant', requireAuth, assistantRateLimiter, createAssistantRoutes({ db, ai, requireRole }));
+  app.use('/api/v1/admin', requireAuth, createAdminRoutes({ db, requireRole }));
+  app.use('/api/v1/sync', createAndroidSyncRoutes({ db, ai, requireAuth }));
+
+  // Serve compiled frontend static bundle when present
+  const distDir = options.frontendDistDir ? path.resolve(options.frontendDistDir) : path.resolve('../frontend/dist');
+  if (fs.existsSync(distDir)) {
+    app.use(express.static(distDir));
+    app.get(/^(?!\/api\/|\/uploads\/).*/, (_req, res) => {
+      res.sendFile(path.join(distDir, 'index.html'));
+    });
+  }
+
+  app.use(createServerErrorMiddleware(logLevel));
+
+  return { app, db, ai, config: runtimeConfig };
+}

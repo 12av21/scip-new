@@ -1,0 +1,829 @@
+import crypto from 'node:crypto';
+import { Router } from 'express';
+import { z } from 'zod';
+import { DepartmentPerformanceService } from '../ai/departmentPerformanceService.js';
+import type { ScipIntelligenceService } from '../ai/intelligenceService.js';
+import { computeExplainableRisk } from '../ai/riskScorer.js';
+import type { ScipDatabase } from '../db/database.js';
+import {
+  REPORT_CATEGORIES,
+  type Incident,
+  type IncidentStatus,
+  type InspectionRecord,
+  type ReportStatus,
+  type UserRole,
+} from '../models/types.js';
+import { type AuthenticatedRequest, escapeCsvCell, isSafeUploadUrl } from '../security/auth.js';
+
+const ReviewIncidentSchema = z.object({
+  status: z.enum(['under_review', 'confirmed', 'in_progress', 'resolved', 'closed', 'dismissed']),
+  notes: z.string().trim().min(2).max(1000),
+  assignedDepartmentId: z.string().nullable().optional(),
+  assignedOfficerId: z.string().nullable().optional(),
+});
+
+const CreateInspectionSchema = z.object({
+  incidentId: z.string().trim().min(3),
+  verifiedStatus: z.enum(['verified_match', 'partial', 'disputed']),
+  observations: z.string().trim().min(8).max(2000),
+  recommendedAction: z.string().trim().min(5).max(1000),
+  checklist: z.object({
+    physicalVerification: z.boolean(),
+    safetyHazardAssessed: z.boolean(),
+    structuralDamageChecked: z.boolean(),
+    utilityImpactVerified: z.boolean(),
+  }),
+  evidencePhotos: z
+    .array(z.string().trim().max(240).refine(isSafeUploadUrl, 'Photo URL must reference a validated /uploads/ file.'))
+    .max(4)
+    .default([]),
+});
+
+const VerifyInspectionSchema = z.object({
+  remarks: z.string().trim().min(2).max(1000),
+});
+
+const AgentQuerySchema = z.object({
+  query: z.string().trim().min(2).max(500),
+});
+
+const OPS_ROLES: UserRole[] = ['officer', 'dept_officer', 'analyst', 'authority', 'admin'];
+const REVIEW_ROLES: UserRole[] = ['officer', 'dept_officer', 'authority', 'admin'];
+const CATEGORY_VALUES = REPORT_CATEGORIES.map((category) => category.displayName) as [
+  (typeof REPORT_CATEGORIES)[number]['displayName'],
+  ...(typeof REPORT_CATEGORIES)[number]['displayName'][],
+];
+
+const PerformanceQuerySchema = z.strictObject({
+  departmentId: z.string().trim().min(1).max(80).optional(),
+  category: z.enum(CATEGORY_VALUES).optional(),
+  from: z.string().trim().optional().refine((value) => value === undefined || !Number.isNaN(Date.parse(value))),
+  to: z.string().trim().optional().refine((value) => value === undefined || !Number.isNaN(Date.parse(value))),
+  status: z.enum(['submitted', 'processing', 'analyzed', 'linked', 'under_review', 'assigned', 'resolved', 'closed']).optional(),
+  page: z.coerce.number().int().min(1).max(1000).optional(),
+  limit: z.coerce.number().int().min(1).max(100).optional(),
+}).refine((value) => !(value.from && value.to) || Date.parse(value.from) <= Date.parse(value.to), {
+  message: '`from` must be earlier than or equal to `to`.',
+  path: ['from'],
+});
+
+const DepartmentCategoryMappingSchema = z.strictObject({
+  category: z.enum(CATEGORY_VALUES),
+  departmentId: z.string().trim().min(1).max(80),
+  active: z.boolean().default(true),
+  effectiveFrom: z.string().trim().refine((value) => !Number.isNaN(Date.parse(value))).optional(),
+  effectiveTo: z.string().trim().nullable().refine((value) => value === null || !Number.isNaN(Date.parse(value))).optional(),
+}).refine((value) => !(value.effectiveFrom && value.effectiveTo) || Date.parse(value.effectiveFrom) <= Date.parse(value.effectiveTo), {
+  message: 'effectiveFrom must be earlier than or equal to effectiveTo.',
+  path: ['effectiveFrom'],
+});
+
+const CreateSlaConfigSchema = z.strictObject({
+  departmentId: z.string().trim().min(1).max(80),
+  category: z.enum(CATEGORY_VALUES).nullable().default(null),
+  responseTargetHours: z.number().positive().max(8760),
+  resolutionTargetHours: z.number().positive().max(8760),
+  enabled: z.boolean().default(true),
+  effectiveFrom: z.string().trim().refine((value) => !Number.isNaN(Date.parse(value))).optional(),
+  effectiveTo: z.string().trim().nullable().refine((value) => value === null || !Number.isNaN(Date.parse(value))).optional(),
+}).refine((value) => !(value.effectiveFrom && value.effectiveTo) || Date.parse(value.effectiveFrom) <= Date.parse(value.effectiveTo), {
+  message: 'effectiveFrom must be earlier than or equal to effectiveTo.',
+  path: ['effectiveFrom'],
+});
+
+const PatchSlaConfigSchema = z.strictObject({
+  responseTargetHours: z.number().positive().max(8760).optional(),
+  resolutionTargetHours: z.number().positive().max(8760).optional(),
+  enabled: z.boolean().optional(),
+  effectiveFrom: z.string().trim().refine((value) => !Number.isNaN(Date.parse(value))).optional(),
+  effectiveTo: z.string().trim().nullable().refine((value) => value === null || !Number.isNaN(Date.parse(value))).optional(),
+}).refine((value) => !(value.effectiveFrom && value.effectiveTo) || Date.parse(value.effectiveFrom) <= Date.parse(value.effectiveTo), {
+  message: 'effectiveFrom must be earlier than or equal to effectiveTo.',
+  path: ['effectiveFrom'],
+});
+
+export function createOperationsRoutes(params: {
+  db: ScipDatabase;
+  ai: ScipIntelligenceService;
+  requireRole: (...roles: UserRole[]) => any;
+}): Router {
+  const { db, ai, requireRole } = params;
+  const router = Router();
+  const performanceService = new DepartmentPerformanceService(db);
+
+  router.get('/departments/performance', requireRole(...OPS_ROLES), (req: AuthenticatedRequest, res) => {
+    const parsed = PerformanceQuerySchema.safeParse(req.query);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid department performance filters.', details: parsed.error.flatten() });
+      return;
+    }
+
+    const actor = req.user!;
+    if (
+      actor.role === 'dept_officer' &&
+      parsed.data.departmentId !== undefined &&
+      parsed.data.departmentId !== actor.departmentId
+    ) {
+      res.status(403).json({ error: 'Department Desk Officers may only view their own department.' });
+      return;
+    }
+
+    const requested = parsed.data;
+    const filters = {
+      ...requested,
+      from: requested.from
+        ? /^\d{4}-\d{2}-\d{2}$/.test(requested.from)
+          ? `${requested.from}T00:00:00.000Z`
+          : new Date(requested.from).toISOString()
+        : undefined,
+      to: requested.to
+        ? /^\d{4}-\d{2}-\d{2}$/.test(requested.to)
+          ? `${requested.to}T23:59:59.999Z`
+          : new Date(requested.to).toISOString()
+        : undefined,
+    };
+    const performance = performanceService.getPerformance(actor, filters);
+    if ('scopeDenied' in performance) {
+      res.status(403).json({ error: 'Department is outside your assigned workload.' });
+      return;
+    }
+    res.json(performance);
+  });
+
+  router.get('/departments/category-mappings', requireRole('analyst','authority','admin'), (_req, res) => {
+    res.json({ mappings: db.listDepartmentCategoryMappings() });
+  });
+
+  router.post('/departments/category-mappings', requireRole('admin'), (req: AuthenticatedRequest, res) => {
+    const parsed = DepartmentCategoryMappingSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid category mapping.', details: parsed.error.flatten() });
+      return;
+    }
+    if (!db.listDepartments().some((department) => department.id === parsed.data.departmentId)) {
+      res.status(400).json({ error: 'Department does not exist.' });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    db.withTransaction(() => {
+      db.upsertDepartmentCategoryMapping({
+        ...parsed.data,
+        updatedBy: req.user!.id,
+        updatedAt: now,
+      });
+      db.reattributeReportsForCategory(parsed.data.category, parsed.data.departmentId, now);
+      db.insertAuditLog({
+        id: `AUD-${Date.now()}-${crypto.randomInt(100, 999)}`,
+        action: 'DEPARTMENT_CATEGORY_MAPPING_UPDATED',
+        module: 'department_performance',
+        recordId: parsed.data.category,
+        userId: req.user!.id,
+        userEmail: req.user!.email,
+        userRole: 'admin',
+        details: `Mapped report category ${parsed.data.category} to department ${parsed.data.departmentId}`,
+        timestamp: now,
+      });
+    });
+    res.json({ mapping: db.getDepartmentCategoryMapping(parsed.data.category) });
+  });
+
+  router.get('/sla-configs', requireRole('admin'), (_req, res) => {
+    res.json({ configs: db.listSlaConfigs() });
+  });
+
+  router.post('/sla-configs', requireRole('admin'), (req: AuthenticatedRequest, res) => {
+    const parsed = CreateSlaConfigSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid SLA configuration.', details: parsed.error.flatten() });
+      return;
+    }
+    if (!db.listDepartments().some((department) => department.id === parsed.data.departmentId)) {
+      res.status(400).json({ error: 'Department does not exist.' });
+      return;
+    }
+
+    const config = db.withTransaction(() => {
+      const saved = db.upsertSlaConfig({ ...parsed.data, updatedBy: req.user!.id });
+      db.insertAuditLog({
+        id: `AUD-${Date.now()}-${crypto.randomInt(100, 999)}`,
+        action: 'SLA_CONFIG_CREATED',
+        module: 'department_performance',
+        recordId: saved.id,
+        userId: req.user!.id,
+        userEmail: req.user!.email,
+        userRole: 'admin',
+        details: `Configured response/resolution targets for department ${saved.departmentId}`,
+        timestamp: saved.updatedAt,
+      });
+      return saved;
+    });
+    res.status(201).json({ config });
+  });
+
+  router.patch('/sla-configs/:id', requireRole('admin'), (req: AuthenticatedRequest, res) => {
+    const current = db.getSlaConfigById(String(req.params.id));
+    if (!current) {
+      res.status(404).json({ error: 'SLA configuration not found.' });
+      return;
+    }
+    const parsed = PatchSlaConfigSchema.safeParse(req.body);
+    if (!parsed.success || Object.keys(parsed.data ?? {}).length === 0) {
+      res.status(400).json({ error: 'Invalid SLA configuration update.', details: parsed.success ? undefined : parsed.error.flatten() });
+      return;
+    }
+    const config = db.withTransaction(() => {
+      const saved = db.upsertSlaConfig({
+        id: current.id,
+        departmentId: current.departmentId,
+        category: current.category,
+        responseTargetHours: parsed.data.responseTargetHours ?? current.responseTargetHours,
+        resolutionTargetHours: parsed.data.resolutionTargetHours ?? current.resolutionTargetHours,
+        enabled: parsed.data.enabled ?? current.enabled,
+        updatedBy: req.user!.id,
+        effectiveFrom: parsed.data.effectiveFrom ?? current.effectiveFrom,
+        effectiveTo: parsed.data.effectiveTo === undefined ? current.effectiveTo : parsed.data.effectiveTo,
+      });
+      db.insertAuditLog({
+        id: `AUD-${Date.now()}-${crypto.randomInt(100, 999)}`,
+        action: 'SLA_CONFIG_UPDATED',
+        module: 'department_performance',
+        recordId: saved.id,
+        userId: req.user!.id,
+        userEmail: req.user!.email,
+        userRole: 'admin',
+        details: `Updated SLA targets for department ${saved.departmentId}`,
+        timestamp: saved.updatedAt,
+      });
+      return saved;
+    });
+    res.json({ config });
+  });
+
+  router.get('/incidents', requireRole(...OPS_ROLES), (req: AuthenticatedRequest, res) => {
+    const actor = req.user!;
+    let visible = ai.scopeIncidentsForActor(actor, db.listIncidents());
+
+    const status = String(req.query.status ?? '').trim();
+    const priority = String(req.query.priority ?? '').trim();
+    if (status) visible = visible.filter((i) => i.status === status);
+    if (priority) visible = visible.filter((i) => i.priority === priority);
+
+    res.json({ incidents: visible });
+  });
+
+  router.get('/incidents/:id', requireRole(...OPS_ROLES), (req: AuthenticatedRequest, res) => {
+    const actor = req.user!;
+    const incident = db.getIncidentById(String(req.params.id));
+    if (!incident) {
+      res.status(404).json({ error: 'Incident not found.' });
+      return;
+    }
+
+    const allowed = ai.scopeIncidentsForActor(actor, [incident]);
+    if (allowed.length === 0) {
+      res.status(403).json({ error: 'Incident is outside your department or officer assignment scope.' });
+      return;
+    }
+
+    const allReports = ai.scopeReportsForActor(actor, db.listReports());
+    const linkedReports = allReports.filter((r) => incident.reportIds.includes(r.id));
+    const inspections = db.listInspections().filter((i) => i.incidentId === incident.id);
+    const riskScore = computeExplainableRisk({
+      entityType: 'incident',
+      entityId: incident.id,
+      reports: linkedReports,
+      locationName: incident.locationName,
+      isRecurrentHotspot: incident.locationName.toLowerCase().includes('sector 4'),
+    });
+
+    res.json({ incident, linkedReports, inspections, riskScore });
+  });
+
+  router.patch('/incidents/:id/review', requireRole(...REVIEW_ROLES), (req: AuthenticatedRequest, res) => {
+    const actor = req.user!;
+    const incident = db.getIncidentById(String(req.params.id));
+    if (!incident) {
+      res.status(404).json({ error: 'Incident not found.' });
+      return;
+    }
+
+    // Enforce fail-closed department/officer scope checks
+    if (actor.role === 'dept_officer') {
+      if (!actor.departmentId || incident.assignedDepartmentId !== actor.departmentId) {
+        db.insertAuditLog({
+          id: `AUD-${Date.now()}-${crypto.randomInt(100, 999)}`,
+          action: 'RBAC_ACCESS_DENIED',
+          module: 'security',
+          recordId: incident.id,
+          userId: actor.id,
+          userEmail: actor.email,
+          userRole: actor.role,
+          details: `Denied PATCH /operations/incidents/${incident.id}/review outside dept_officer scope`,
+          timestamp: new Date().toISOString(),
+        });
+        res.status(403).json({ error: 'Department Desk Officer may only act on incidents in their department.' });
+        return;
+      }
+    } else if (actor.role === 'officer' && ai.scopeIncidentsForActor(actor, [incident]).length === 0) {
+      db.insertAuditLog({
+        id: `AUD-${Date.now()}-${crypto.randomInt(100, 999)}`,
+        action: 'RBAC_ACCESS_DENIED',
+        module: 'security',
+        recordId: incident.id,
+        userId: actor.id,
+        userEmail: actor.email,
+        userRole: actor.role,
+        details: `Denied PATCH /operations/incidents/${incident.id}/review outside officer assignment scope`,
+        timestamp: new Date().toISOString(),
+      });
+      res.status(403).json({ error: 'Incident is outside your officer assignment scope.' });
+      return;
+    }
+
+    const parsed = ReviewIncidentSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid review payload.', details: parsed.error.flatten() });
+      return;
+    }
+
+    if (
+      actor.role === 'dept_officer' &&
+      parsed.data.assignedDepartmentId &&
+      parsed.data.assignedDepartmentId !== actor.departmentId
+    ) {
+      db.insertAuditLog({
+        id: `AUD-${Date.now()}-${crypto.randomInt(100, 999)}`,
+        action: 'RBAC_ACCESS_DENIED',
+        module: 'security',
+        recordId: incident.id,
+        userId: actor.id,
+        userEmail: actor.email,
+        userRole: actor.role,
+        details: `Denied cross-department reassignment (${parsed.data.assignedDepartmentId}) by dept_officer`,
+        timestamp: new Date().toISOString(),
+      });
+      res.status(403).json({ error: 'Department Desk Officers cannot reassign incidents to another department.' });
+      return;
+    }
+
+    const dept = parsed.data.assignedDepartmentId
+      ? db.listDepartments().find((d) => d.id === parsed.data.assignedDepartmentId) ?? null
+      : null;
+    if (parsed.data.assignedDepartmentId && !dept) {
+      res.status(400).json({ error: 'Assigned department does not exist.' });
+      return;
+    }
+
+    const officer = parsed.data.assignedOfficerId ? db.getUserById(parsed.data.assignedOfficerId) : null;
+    if (
+      parsed.data.assignedOfficerId &&
+      (!officer || officer.status !== 'active' || (officer.role !== 'officer' && officer.role !== 'dept_officer'))
+    ) {
+      res.status(400).json({ error: 'Assigned officer must be an active Field Officer or Department Desk Officer.' });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const newStatus = parsed.data.status as IncidentStatus;
+    const updated: Incident = {
+      ...incident,
+      status: newStatus,
+      humanReviewed: true,
+      reviewedBy: actor.name,
+      reviewedAt: now,
+      reviewNotes: parsed.data.notes,
+      assignedDepartmentId: dept?.id ?? incident.assignedDepartmentId,
+      assignedDepartmentName: dept?.name ?? incident.assignedDepartmentName,
+      assignedOfficerId: officer?.id ?? incident.assignedOfficerId,
+      assignedOfficerName: officer?.name ?? incident.assignedOfficerName,
+      resolutionNotes: newStatus === 'resolved' ? parsed.data.notes : incident.resolutionNotes,
+      resolvedAt: newStatus === 'resolved' ? now : incident.resolvedAt,
+      updatedAt: now,
+    };
+
+    db.withTransaction(() => {
+      db.upsertIncident(updated);
+      db.recordIncidentAssignmentChanges(incident, updated, actor.id, actor.role, now, parsed.data.notes);
+      db.recordLifecycleEvent({
+        entityType: 'incident',
+        entityId: incident.id,
+        eventType: 'incident_human_reviewed',
+        fromStatus: incident.status,
+        toStatus: newStatus,
+        departmentId:
+          updated.assignedDepartmentId ?? db.getDepartmentCategoryMapping(updated.category)?.departmentId ?? null,
+        actorId: actor.id,
+        actorRole: actor.role,
+        isHuman: true,
+        eventAt: now,
+        metadata: { reviewed: true },
+      });
+      if (incident.status !== newStatus) {
+        db.recordLifecycleEvent({
+          entityType: 'incident',
+          entityId: incident.id,
+          eventType: 'incident_status_changed',
+          fromStatus: incident.status,
+          toStatus: newStatus,
+          departmentId:
+            updated.assignedDepartmentId ?? db.getDepartmentCategoryMapping(updated.category)?.departmentId ?? null,
+          actorId: actor.id,
+          actorRole: actor.role,
+          isHuman: true,
+          eventAt: now,
+        });
+        if (newStatus === 'resolved' || newStatus === 'closed') {
+          db.recordLifecycleEvent({
+            entityType: 'incident',
+            entityId: incident.id,
+            eventType: newStatus === 'resolved' ? 'incident_resolved' : 'incident_closed',
+            fromStatus: incident.status,
+            toStatus: newStatus,
+            departmentId:
+              updated.assignedDepartmentId ?? db.getDepartmentCategoryMapping(updated.category)?.departmentId ?? null,
+            actorId: actor.id,
+            actorRole: actor.role,
+            isHuman: true,
+            eventAt: now,
+          });
+        } else if (
+          (incident.status === 'resolved' || incident.status === 'closed') &&
+          newStatus !== 'dismissed'
+        ) {
+          db.recordLifecycleEvent({
+            entityType: 'incident',
+            entityId: incident.id,
+            eventType: 'incident_reopened',
+            fromStatus: incident.status,
+            toStatus: newStatus,
+            departmentId:
+              updated.assignedDepartmentId ?? db.getDepartmentCategoryMapping(updated.category)?.departmentId ?? null,
+            actorId: actor.id,
+            actorRole: actor.role,
+            isHuman: true,
+            eventAt: now,
+          });
+        }
+      }
+
+      const targetReportStatus: ReportStatus | null =
+        newStatus === 'resolved' || newStatus === 'closed'
+          ? 'resolved'
+          : newStatus === 'in_progress' || newStatus === 'confirmed'
+            ? 'assigned'
+            : newStatus === 'under_review'
+              ? 'under_review'
+              : null;
+
+      if (targetReportStatus) {
+        const linked = db.listReports().filter((r) => updated.reportIds.includes(r.id));
+        for (const rep of linked) {
+          db.upsertReport({ ...rep, status: targetReportStatus, updatedAt: now });
+          if (rep.status !== targetReportStatus) {
+            const reopened =
+              (rep.status === 'resolved' || rep.status === 'closed') &&
+              targetReportStatus !== 'resolved';
+            db.recordLifecycleEvent({
+              entityType: 'report',
+              entityId: rep.id,
+              eventType: reopened
+                ? 'report_reopened'
+                : targetReportStatus === 'resolved'
+                  ? newStatus === 'closed'
+                    ? 'report_closed'
+                    : 'report_resolved'
+                  : 'report_status_changed',
+              fromStatus: rep.status,
+              toStatus: targetReportStatus,
+              departmentId:
+                updated.assignedDepartmentId ??
+                db.getReportDepartmentAttribution(rep.id)?.departmentId ??
+                db.getDepartmentCategoryMapping(rep.category)?.departmentId ??
+                null,
+              actorId: actor.id,
+              actorRole: actor.role,
+              isHuman: true,
+              eventAt: now,
+            });
+          }
+          db.upsertNotification({
+            id: `NOTIF-${Date.now()}-${crypto.randomInt(100, 999)}`,
+            userId: rep.citizenId,
+            eventType: 'status_updated',
+            title: `Status Update: ${rep.id}`,
+            message: `Linked incident ${incident.id} updated to '${newStatus.replace('_', ' ')}' by ${actor.name}.`,
+            priority: newStatus === 'resolved' ? 'medium' : 'high',
+            read: false,
+            relatedEntityId: rep.id,
+            relatedEntityType: 'report',
+            createdAt: now,
+          });
+        }
+      }
+
+      db.insertAuditLog({
+        id: `AUD-${Date.now()}-${crypto.randomInt(100, 999)}`,
+        action:
+          newStatus === 'resolved'
+            ? 'INCIDENT_RESOLVED'
+            : newStatus === 'dismissed'
+              ? 'INCIDENT_DISMISSED'
+              : 'INCIDENT_REVIEWED',
+        module: 'incidents',
+        recordId: incident.id,
+        userId: actor.id,
+        userEmail: actor.email,
+        userRole: actor.role,
+        details: `${actor.name} updated ${incident.id} -> ${newStatus}. ${parsed.data.notes.slice(0, 100)}`,
+        timestamp: now,
+      });
+    });
+
+    res.json({ incident: updated });
+  });
+
+  router.get('/inspections', requireRole(...OPS_ROLES), (req: AuthenticatedRequest, res) => {
+    const actor = req.user!;
+    const all = db.listInspections();
+    const visibleIncidents = new Set(ai.scopeIncidentsForActor(actor, db.listIncidents()).map((i) => i.id));
+    res.json({ inspections: all.filter((ins) => visibleIncidents.has(ins.incidentId) || actor.role === 'admin' || actor.role === 'authority' || actor.role === 'analyst') });
+  });
+
+  router.post('/inspections', requireRole('officer', 'admin'), (req: AuthenticatedRequest, res) => {
+    const actor = req.user!;
+    const parsed = CreateInspectionSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid field inspection payload.', details: parsed.error.flatten() });
+      return;
+    }
+
+    const inc = db.getIncidentById(parsed.data.incidentId);
+    if (!inc) {
+      res.status(404).json({ error: 'Target incident does not exist.' });
+      return;
+    }
+
+    if (actor.role === 'officer' && ai.scopeIncidentsForActor(actor, [inc]).length === 0) {
+      db.insertAuditLog({
+        id: `AUD-${Date.now()}-${crypto.randomInt(100, 999)}`,
+        action: 'RBAC_ACCESS_DENIED',
+        module: 'security',
+        recordId: inc.id,
+        userId: actor.id,
+        userEmail: actor.email,
+        userRole: actor.role,
+        details: `Denied POST /operations/inspections for out-of-scope incident ${inc.id}`,
+        timestamp: new Date().toISOString(),
+      });
+      res.status(403).json({ error: 'You may only log inspections for incidents within your scope.' });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const record: InspectionRecord = {
+      id: `INSP-${Date.now().toString().slice(-6)}-${crypto.randomInt(100, 999)}`,
+      incidentId: parsed.data.incidentId,
+      officerId: actor.id,
+      officerName: actor.name,
+      verifiedStatus: parsed.data.verifiedStatus,
+      observations: parsed.data.observations,
+      checklist: parsed.data.checklist,
+      evidencePhotos: parsed.data.evidencePhotos,
+      recommendedAction: parsed.data.recommendedAction,
+      inspectionDate: now,
+      createdAt: now,
+      departmentVerified: false,
+      departmentRemarks: null,
+      verifiedByOfficerId: null,
+      verifiedByOfficerName: null,
+      verifiedAt: null,
+    };
+
+    db.withTransaction(() => {
+      db.upsertInspection(record);
+      db.recordLifecycleEvent({
+        entityType: 'incident',
+        entityId: record.incidentId,
+        eventType: 'inspection_logged',
+        fromStatus: null,
+        toStatus: null,
+        departmentId: inc.assignedDepartmentId ?? db.getDepartmentCategoryMapping(inc.category)?.departmentId ?? null,
+        actorId: actor.id,
+        actorRole: actor.role,
+        isHuman: true,
+        eventAt: now,
+      });
+      db.insertAuditLog({
+        id: `AUD-${Date.now()}-${crypto.randomInt(100, 999)}`,
+        action: 'FIELD_INSPECTION_LOGGED',
+        module: 'incidents',
+        recordId: record.incidentId,
+        userId: actor.id,
+        userEmail: actor.email,
+        userRole: actor.role,
+        details: `Field inspection ${record.id} (${record.verifiedStatus}) logged for ${record.incidentId}`,
+        timestamp: now,
+      });
+    });
+
+    res.status(201).json({ inspection: record });
+  });
+
+  router.patch('/inspections/:id/verify', requireRole('dept_officer', 'authority', 'admin'), (req: AuthenticatedRequest, res) => {
+    const actor = req.user!;
+    const parsed = VerifyInspectionSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Verification remarks are required.' });
+      return;
+    }
+
+    const target = db.listInspections().find((i) => i.id === String(req.params.id));
+    if (!target) {
+      res.status(404).json({ error: 'Inspection docket not found.' });
+      return;
+    }
+
+    const parentIncident = db.getIncidentById(target.incidentId);
+    if (
+      actor.role === 'dept_officer' &&
+      (!parentIncident || ai.scopeIncidentsForActor(actor, [parentIncident]).length === 0)
+    ) {
+      db.insertAuditLog({
+        id: `AUD-${Date.now()}-${crypto.randomInt(100, 999)}`,
+        action: 'RBAC_ACCESS_DENIED',
+        module: 'security',
+        recordId: target.id,
+        userId: actor.id,
+        userEmail: actor.email,
+        userRole: actor.role,
+        details: `Denied PATCH /operations/inspections/${target.id}/verify outside department scope (${target.incidentId})`,
+        timestamp: new Date().toISOString(),
+      });
+      res.status(403).json({ error: 'Department Desk Officers may only verify inspections in their department.' });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const updated: InspectionRecord = {
+      ...target,
+      departmentVerified: true,
+      departmentRemarks: parsed.data.remarks,
+      verifiedByOfficerId: actor.id,
+      verifiedByOfficerName: actor.name,
+      verifiedAt: now,
+    };
+    db.withTransaction(() => {
+      db.upsertInspection(updated);
+      db.recordLifecycleEvent({
+        entityType: 'incident',
+        entityId: updated.incidentId,
+        eventType: 'inspection_verified',
+        fromStatus: null,
+        toStatus: null,
+        departmentId:
+          parentIncident?.assignedDepartmentId ??
+          (parentIncident ? db.getDepartmentCategoryMapping(parentIncident.category)?.departmentId : null) ??
+          null,
+        actorId: actor.id,
+        actorRole: actor.role,
+        isHuman: true,
+        eventAt: now,
+      });
+      db.insertAuditLog({
+        id: `AUD-${Date.now()}-${crypto.randomInt(100, 999)}`,
+        action: 'INSPECTION_VERIFIED',
+        module: 'incidents',
+        recordId: updated.incidentId,
+        userId: actor.id,
+        userEmail: actor.email,
+        userRole: actor.role,
+        details: `Verified inspection ${updated.id} by ${actor.name}`,
+        timestamp: now,
+      });
+    });
+
+    res.json({ inspection: updated });
+  });
+
+  router.get('/analytics', requireRole(...OPS_ROLES), (req: AuthenticatedRequest, res) => {
+    const actor = req.user!;
+    const reports = ai.scopeReportsForActor(actor, db.listReports());
+    const incidents = ai.scopeIncidentsForActor(actor, db.listIncidents());
+    const clusters = ai.detectClusters(reports);
+    const modelMetrics = ai.evaluateClassifier(reports);
+
+    const categoryBreakdown = REPORT_CATEGORIES.map((c) => ({
+      category: c.displayName,
+      code: c.code,
+      count: reports.filter((r) => r.category === c.displayName).length,
+    }));
+
+    const statusBreakdown = ['submitted', 'analyzed', 'linked', 'under_review', 'assigned', 'resolved', 'closed'].map((st) => ({
+      status: st,
+      count: reports.filter((r) => r.status === st).length,
+    }));
+
+    const dataQuality = {
+      gpsVerifiedCount: reports.filter((r) => r.locationSource === 'gps').length,
+      manualMapCount: reports.filter((r) => r.locationSource === 'manual_map').length,
+      presetOrPartialCount: reports.filter((r) => r.locationSource === 'preset' || r.locationSource === 'unverified').length,
+      avgGeographicConfidence:
+        reports.length > 0
+          ? Math.round((reports.reduce((s, r) => s + r.geographicConfidence, 0) / reports.length) * 100) / 100
+          : 0,
+    };
+
+    res.json({
+      totals: {
+        reports: reports.length,
+        incidents: incidents.length,
+        clusters: clusters.length,
+        p1Critical: incidents.filter((i) => i.priority === 'P1_CRITICAL' && i.status !== 'resolved').length,
+        resolvedReports: reports.filter((r) => r.status === 'resolved' || r.status === 'closed').length,
+      },
+      categoryBreakdown,
+      statusBreakdown,
+      dataQuality,
+      clusters,
+      modelMetrics,
+    });
+  });
+
+  router.get('/export.csv', requireRole('analyst', 'authority', 'admin'), (req: AuthenticatedRequest, res) => {
+    const reports = ai.scopeReportsForActor(req.user!, db.listReports());
+    const header = 'ID,Title,Category,Urgency,Status,Location,Latitude,Longitude,PIN,LocationSource,GeoConfidence,CreatedAt';
+    const rows = reports.map((r) =>
+      [
+        escapeCsvCell(r.id),
+        escapeCsvCell(r.title),
+        escapeCsvCell(r.category),
+        escapeCsvCell(r.urgency),
+        escapeCsvCell(r.status),
+        escapeCsvCell(r.locationName),
+        escapeCsvCell(r.latitude),
+        escapeCsvCell(r.longitude),
+        escapeCsvCell(r.pinCode ?? ''),
+        escapeCsvCell(r.locationSource),
+        escapeCsvCell(r.geographicConfidence),
+        escapeCsvCell(r.createdAt),
+      ].join(',')
+    );
+
+    db.insertAuditLog({
+      id: `AUD-${Date.now()}-${crypto.randomInt(100, 999)}`,
+      action: 'CSV_EXPORTED',
+      module: 'analytics',
+      recordId: null,
+      userId: req.user!.id,
+      userEmail: req.user!.email,
+      userRole: req.user!.role,
+      details: `Exported ${reports.length} scoped records to CSV`,
+      timestamp: new Date().toISOString(),
+    });
+
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="scip-grievance-export.csv"');
+    res.send([header, ...rows].join('\n'));
+  });
+
+  // Assignable officers directory for ops dialogs
+  router.get('/officers', requireRole(...OPS_ROLES), (_req, res) => {
+    const officers = db
+      .listUsers()
+      .filter((u) => u.status === 'active' && (u.role === 'officer' || u.role === 'dept_officer'));
+    res.json({ officers });
+  });
+
+  // Permission-checked Decision Support Agent
+  router.post('/agent/query', requireRole(...OPS_ROLES), (req: AuthenticatedRequest, res) => {
+    const parsed = AgentQuerySchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Please provide a non-empty analytical query (2-500 chars).' });
+      return;
+    }
+
+    const briefing = ai.generateAgentBriefing({
+      query: parsed.data.query,
+      actor: req.user!,
+      allReports: db.listReports(),
+      allIncidents: db.listIncidents(),
+    });
+
+    db.insertAuditLog({
+      id: `AUD-${Date.now()}-${crypto.randomInt(100, 999)}`,
+      action: 'AGENT_BRIEFING_GENERATED',
+      module: 'intelligence',
+      recordId: briefing.id,
+      userId: req.user!.id,
+      userEmail: req.user!.email,
+      userRole: req.user!.role,
+      details: `Permission-checked Decision Agent queried: "${parsed.data.query.slice(0, 80)}"`,
+      timestamp: new Date().toISOString(),
+    });
+
+    res.json({ briefing });
+  });
+
+  return router;
+}

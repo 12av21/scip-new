@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">SCIP</string>
+    <string name="cd_toggle_language">Toggle language between English and Hindi</string>
+    <string name="cd_toggle_contrast">Toggle high contrast mode</string>
+    <string name="cd_scip_emblem">SCIP Government Portal Emblem</string>
+    <string name="cd_notifications">Open notifications inbox</string>
+    <string name="cd_switch_persona">Switch active RBAC role persona</string>
+    <string name="cd_responsible_ai">Responsible AI Governance Charter</string>
+    <string name="cd_hero_banner">Smart Community Intelligence Platform civic infrastructure banner</string>
+    <string name="cd_service_card">Digital civic service illustration</string>
+    <string name="cd_gps_location">Capture device GPS coordinates</string>
+    <string name="cd_attach_photo">Attach incident photos from device</string>
+    <string name="cd_map_canvas">Interactive civic geospatial intelligence map</string>
+    <string name="cd_send_query">Send query to SCIP Decision Support Agent</string>
+    <string name="cd_export_csv">Export grievance records as CSV</string>
+    <string name="cd_clear_search">Clear search filter</string>
+    <string name="cd_inspection_photo">Attached grievance photo preview</string>
+    <string name="cd_close">Close dialog</string>
+    <string name="cd_backend_sync">Open backend synchronization panel</string>
+    <string name="sync_sheet_title">SCIP Backend Sync</string>
+    <string name="sync_security_hint_debug">Tokens are kept strictly in memory. HTTPS is required for remote servers; debug builds allow HTTP only for 10.0.2.2, 127.0.0.1, and localhost.</string>
+    <string name="sync_security_hint_release">Tokens are kept strictly in memory. Release builds enforce HTTPS unconditionally for all servers.</string>
+    <string name="sync_label_server_url">Backend Base URL</string>
+    <string name="sync_label_email">Account Email</string>
+    <string name="sync_label_password">Password</string>
+    <string name="sync_action_connect">Sign In &amp; Sync</string>
+    <string name="sync_action_now">Sync Now</string>
+    <string name="sync_action_disconnect">Sign Out</string>
+    <string name="sync_action_close">Close</string>
+</resources>
