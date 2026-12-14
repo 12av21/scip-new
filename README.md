@@ -108,8 +108,26 @@ npm --prefix web/frontend run dev     # Vite dev server on http://localhost:5173
 npm --prefix web/frontend run build   # Builds static bundle into web/frontend/dist (served directly by Express)
 ```
 
-## 12. AI Engine Overview
+## Cloudflare Frontend Deployment
 
+The React/Vite frontend is configured as a Cloudflare Workers static-assets SPA. The Express API remains a separate Node.js service (the existing `render.yaml` deploys it to Render); it is not part of this Cloudflare Worker.
+
+1. Deploy the backend using `render.yaml` and configure its production PostgreSQL URL and required secrets.
+2. From `web/frontend`, set the non-secret `VITE_API_BASE_URL` build variable to the backend API URL ending in `/api/v1`. For a local PowerShell deployment:
+
+   ```powershell
+   $env:VITE_API_BASE_URL = "https://<your-render-service>.onrender.com/api/v1"
+   npm run deploy
+   ```
+
+   The command builds and typechecks the frontend, then deploys it with Wrangler. For a CI build, set `VITE_API_BASE_URL` as a build environment variable. This value is compiled into the browser bundle; never put backend secrets in it.
+3. If this is the first deployment, authenticate with `npx wrangler login` before running `npm run deploy`. The deployed Worker URL is printed by the CLI. Set Render's `CORS_ORIGIN` to that exact origin (for example, `https://scip-web-frontend.<your-workers-subdomain>.workers.dev`), then verify the website and API-backed pages.
+
+The Vite Cloudflare plugin runs during `npm run dev` and `npm run preview`, so these commands exercise the Cloudflare Workers runtime. To use the local Express API, leave `VITE_API_BASE_URL` unset and run `npm run dev` with the backend running on port 3001.
+
+The default Cloudflare `workers.dev` subdomain is account-specific. A custom domain can be attached after deployment in the Cloudflare dashboard.
+
+## 12. AI Engine Overview
 All Android on-device AI modules are ported to `/web/backend/src/ai/` as deterministic, inspectable services:
 - `classifier.ts` + `tfidf.ts` + `preprocessor.ts`: Hinglish/English normalization, TF-IDF cosine centroid classification, entity extraction, and urgency inference.
 - `duplicateDetector.ts`: Jaccard + cosine + Haversine proximity + temporal decay duplicate detection.
