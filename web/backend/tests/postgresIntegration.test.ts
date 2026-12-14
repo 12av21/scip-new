@@ -95,10 +95,14 @@ describe('SCIP Phase 7.8 — Complete PostgreSQL Runtime Integration Suite', () 
       assert.equal(counts.departments, 4);
       assert.equal(counts.department_category_mappings, 8);
       assert.equal(counts.data_sources, 3);
-      assert.equal(counts.users, 0);
+      assert.equal(counts.users, 1);
       assert.equal(counts.reports, 0);
       assert.equal(counts.incidents, 0);
       assert.equal(counts.audit_logs, 1);
+
+      const admin = await store.getUserByEmail('admin@scip.gov');
+      assert.equal(admin?.role, 'admin');
+      assert.equal(admin?.passwordHash, null);
 
       const manifest = await store.getSeedManifest();
       assert.equal(manifest?.mode, 'clean');
@@ -117,11 +121,18 @@ describe('SCIP Phase 7.8 — Complete PostgreSQL Runtime Integration Suite', () 
       assert.equal(bootStatus.status, 200);
       assert.equal(bootStatus.body.needsAdminClaim, true);
 
+      const claim = await jsonFetch(`${baseUrl}/auth/bootstrap-admin`, {
+        method: 'POST',
+        body: JSON.stringify({ password: 'AdminStrongPassword#2026' }),
+      });
+      assert.equal(claim.status, 201, JSON.stringify(claim.body));
+      assert.equal(claim.body.user.email, 'admin@scip.gov');
+
       // Re-running init in clean mode stays idempotent
       await store.init();
       const counts2 = await store.getTableCounts();
       assert.equal(counts2.departments, 4);
-      assert.equal(counts2.users, 0);
+      assert.equal(counts2.users, 1);
       assert.equal(counts2.reports, 0);
     } finally {
       if (server) await new Promise<void>((resolve) => server!.close(() => resolve()));

@@ -217,6 +217,33 @@ export class PostgresScipStore implements ScipStore {
     return res.rows[0] ? (JSON.parse(res.rows[0].value_json) as PostgresSeedManifest) : null;
   }
 
+  private async insertSeedUser(user: User, passwordHash: string | null): Promise<void> {
+    await this.pg.query(
+      `INSERT INTO users
+         (id, name, email, role, department_id, department_name, phone, status, email_verified, phone_verified,
+          preferred_language, password_hash, token_not_before_ms, created_at, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+       ON CONFLICT DO NOTHING`,
+      [
+        user.id,
+        user.name,
+        user.email,
+        user.role,
+        user.departmentId,
+        user.departmentName,
+        user.phone,
+        user.status,
+        user.emailVerified ? 1 : 0,
+        user.phoneVerified ? 1 : 0,
+        user.preferredLanguage,
+        passwordHash,
+        0,
+        user.createdAt,
+        user.updatedAt,
+      ]
+    );
+  }
+
   private async seedIfEmpty(): Promise<void> {
     const now = new Date().toISOString();
     await this.withTransaction(async () => {
@@ -252,30 +279,7 @@ export class PostgresScipStore implements ScipStore {
           for (const u of SEED_USERS) {
             // Admin user intentionally has null passwordHash so first-run /bootstrap-admin or SCIP_ADMIN_PASSCODE applies.
             const passwordHash = u.id === 'USR-AUTH-01' ? hashPassword('Authority@123') : null;
-            await this.pg.query(
-              `INSERT INTO users
-                 (id, name, email, role, department_id, department_name, phone, status, email_verified, phone_verified,
-                  preferred_language, password_hash, token_not_before_ms, created_at, updated_at)
-               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
-               ON CONFLICT DO NOTHING`,
-              [
-                u.id,
-                u.name,
-                u.email,
-                u.role,
-                u.departmentId,
-                u.departmentName,
-                u.phone,
-                u.status,
-                u.emailVerified ? 1 : 0,
-                u.phoneVerified ? 1 : 0,
-                u.preferredLanguage,
-                passwordHash,
-                0,
-                u.createdAt,
-                u.updatedAt,
-              ]
-            );
+            await this.insertSeedUser(u, passwordHash);
           }
         }
 
@@ -447,6 +451,14 @@ export class PostgresScipStore implements ScipStore {
             ]
           );
         }
+      }
+
+      const adminSeed = SEED_USERS.find((user) => user.email.toLowerCase() === 'admin@scip.gov');
+      if (!adminSeed) {
+        throw new Error('SEED_USERS must include admin@scip.gov for first-run administrator setup.');
+      }
+      if (!(await this.getUserByEmail(adminSeed.email))) {
+        await this.insertSeedUser(adminSeed, null);
       }
 
       // 3. Canonical data source rows & core settings
