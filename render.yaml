@@ -4,18 +4,24 @@ services:
     runtime: node
     rootDir: web/backend
     plan: starter
-    buildCommand: npm ci && npm run build
+    buildCommand: npm ci --include=dev && npm run build
     startCommand: npm run start
     healthCheckPath: /api/v1/ready
+    disk:
+      name: scip-uploads
+      mountPath: /var/data
+      sizeGB: 1
     envVars:
       - key: NODE_ENV
         value: production
+      - key: NODE_VERSION
+        value: 24.24.0
       - key: SCIP_DB_CLIENT
         value: postgres
       - key: DATABASE_URL
         sync: false
       - key: SCIP_TOKEN_SECRET
-        sync: false
+        generateValue: true
       - key: CORS_ORIGIN
         sync: false
       - key: SCIP_ENFORCE_HTTPS
@@ -30,3 +36,7 @@ services:
         value: "15000"
       - key: SCIP_PG_IDLE_TIMEOUT_MS
         value: "30000"
+      - key: SCIP_SEED_DEMO_DATA
+        value: "false"
+      - key: SCIP_UPLOAD_DIR
+        value: /var/data/uploads

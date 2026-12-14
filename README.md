@@ -110,10 +110,11 @@ npm --prefix web/frontend run build   # Builds static bundle into web/frontend/d
 
 ## Cloudflare Frontend Deployment
 
-The React/Vite frontend is configured as a Cloudflare Workers static-assets SPA. The Express API remains a separate Node.js service (the existing `render.yaml` deploys it to Render); it is not part of this Cloudflare Worker.
+The React/Vite frontend is configured as a Cloudflare Workers static-assets SPA. The Express API is deployed separately to Render by the existing root `render.yaml`; it is not part of the Cloudflare Worker.
 
-1. Deploy the backend using `render.yaml` and configure its production PostgreSQL URL and required secrets.
-2. From `web/frontend`, set the non-secret `VITE_API_BASE_URL` build variable to the backend API URL ending in `/api/v1`. For a local PowerShell deployment:
+1. In Render, create a Blueprint from this repository and select the root `render.yaml`. Set `DATABASE_URL` to your managed PostgreSQL connection URI and `CORS_ORIGIN` to the Cloudflare Workers origin. Render generates `SCIP_TOKEN_SECRET` for the service; keep the production database URL and optional `SCIP_ADMIN_PASSCODE` in Render's environment settings, not in source control. The blueprint installs development dependencies for the TypeScript build, pins Node.js 24, and attaches a 1 GB persistent disk at `/var/data` for uploaded evidence; the disk is an additional paid resource.
+2. Confirm Render's `/api/v1/ready` health check reports the database and upload storage are ready. The backend applies its PostgreSQL migrations on startup and uses clean seeding (`SCIP_SEED_DEMO_DATA=false`).
+3. From `web/frontend`, set the non-secret `VITE_API_BASE_URL` build variable to the deployed Render API URL ending in `/api/v1`. For a local PowerShell deployment:
 
    ```powershell
    $env:VITE_API_BASE_URL = "https://<your-render-service>.onrender.com/api/v1"
@@ -121,7 +122,7 @@ The React/Vite frontend is configured as a Cloudflare Workers static-assets SPA.
    ```
 
    The command builds and typechecks the frontend, then deploys it with Wrangler. For a CI build, set `VITE_API_BASE_URL` as a build environment variable. This value is compiled into the browser bundle; never put backend secrets in it.
-3. If this is the first deployment, authenticate with `npx wrangler login` before running `npm run deploy`. The deployed Worker URL is printed by the CLI. Set Render's `CORS_ORIGIN` to that exact origin (for example, `https://scip-web-frontend.<your-workers-subdomain>.workers.dev`), then verify the website and API-backed pages.
+4. If this is the first deployment, authenticate with `npx wrangler login` before running `npm run deploy`. The deployed Worker URL is printed by the CLI. If you did not set Render's `CORS_ORIGIN` before the first deployment, update it to that exact origin (for example, `https://scip-web-frontend.<your-workers-subdomain>.workers.dev`) and redeploy the backend. Then verify the website and API-backed pages.
 
 The Vite Cloudflare plugin runs during `npm run dev` and `npm run preview`, so these commands exercise the Cloudflare Workers runtime. To use the local Express API, leave `VITE_API_BASE_URL` unset and run `npm run dev` with the backend running on port 3001.
 
