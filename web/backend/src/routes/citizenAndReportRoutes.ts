@@ -3,7 +3,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Router, type RequestHandler } from 'express';
 import multer from 'multer';
-import { z } from 'zod';
 import { OfficerDecisionService } from '../ai/officerDecisionService.js';
 import { PriorityAssessmentService } from '../ai/priorityAssessmentService.js';
 import {
@@ -19,61 +18,43 @@ import {
   type HotspotQuery,
 } from '../ai/hotspotService.js';
 import type { ScipIntelligenceService } from '../ai/intelligenceService.js';
-import { generateIndiaCivicIntelligence, isValidPinCode } from '../ai/indiaCivicIntelligence.js';
+import { generateIndiaCivicIntelligence } from '../ai/indiaCivicIntelligence.js';
 import { computeExplainableRisk } from '../ai/riskScorer.js';
 import type { ScipStore } from '../db/store.js';
 import { ADMIN_LOCALITIES } from '../db/seedData.js';
 import { REPORT_CATEGORIES } from '../models/types.js';
 import type { Incident, Report, ReportCategory, ReportStatus, UrgencyLevel } from '../models/types.js';
-import { asyncHandler, type AuthenticatedRequest, isSafeUploadUrl } from '../security/auth.js';
+import { asyncHandler, type AuthenticatedRequest } from '../security/auth.js';
+import {
+  MAX_UPLOAD_FILE_BYTES,
+  MAX_UPLOAD_FILE_COUNT,
+  ScipMediaStorage,
+  wrapMulterArrayUpload,
+} from '../storage/mediaStorage.js';
+import {
+  assessLocationEvidence,
+  CreateReportSchema,
+  EditReportSchema,
+  formatZodError,
+  IdParamSchema,
+  maskEmail,
+  OfficerReportsQuerySchema,
+  PreviewSchema,
+  PriorityDecisionOverrideSchema,
+  REPORT_CATEGORY_VALUES,
+  REPORT_EDITABLE_STATUSES,
+  ReportIdParamSchema,
+  ReportsQuerySchema,
+} from '../validation/schemas.js';
+import { z } from 'zod';
 
-// Canonical category values, derived from REPORT_CATEGORIES (models/types.ts)
-// so route validation can never drift from the domain definition.
-const REPORT_CATEGORY_VALUES = REPORT_CATEGORIES.map((c) => c.displayName) as [
-  ReportCategory,
-  ...ReportCategory[],
-];
-
-const CreateReportSchema = z.object({
-  title: z.string().trim().min(5).max(160),
-  description: z.string().trim().min(12).max(3000),
-  category: z.enum(REPORT_CATEGORY_VALUES),
-  urgency: z.enum(['low', 'medium', 'high', 'critical']),
-  locationName: z.string().trim().min(2).max(160),
-  latitude: z.number().min(-90).max(90),
-  longitude: z.number().min(-180).max(180),
-  stateId: z.string().nullable().optional(),
-  districtId: z.string().nullable().optional(),
-  subDistrictId: z.string().nullable().optional(),
-  blockId: z.string().nullable().optional(),
-  localityId: z.string().nullable().optional(),
-  pinCode: z.string().nullable().optional(),
-  locationSource: z.enum(['gps', 'manual_map', 'geocoded', 'preset', 'unverified']).default('preset'),
-  locationAccuracyMeters: z.number().nullable().optional(),
-  address: z.string().max(240).nullable().optional(),
-  landmark: z.string().max(120).nullable().optional(),
-  images: z
-    .array(z.string().trim().max(240).refine(isSafeUploadUrl, 'Image URL must reference a validated /uploads/ file.'))
-    .max(4)
-    .default([]),
-});
-
-const PreviewSchema = z.object({
-  title: z.string().max(200).default(''),
-  description: z.string().max(3000).default(''),
-});
-
-const RecurringIssuesQuerySchema = z.object({
-  category: z.string().trim().optional(),
+const RecurringIssuesQuerySchema = z.strictObject({
+  category: z.string().trim().max(80).optional(),
   days: z.coerce.number().int().min(1).max(MAX_DAYS).optional(),
   limit: z.coerce.number().int().min(1).max(MAX_LIMIT).optional(),
   minReports: z.coerce.number().int().min(1).max(MAX_MIN_REPORTS).optional(),
 });
 
-// Strict object: unknown query parameters are rejected with 400 rather than
-// silently discarded. Category must be a canonical REPORT_CATEGORIES value
-// (case-sensitive); an empty value is preserved and means "all categories"
-// (the service treats '' as no filter, matching pre-5B.2 behavior).
 const HotspotsQuerySchema = z.strictObject({
   category: z
     .string()
@@ -92,67 +73,62 @@ const HotspotsQuerySchema = z.strictObject({
     .optional(),
 });
 
-const ALLOWED_IMAGE_MIMES: Record<string, string> = {
-  'image/jpeg': '.jpg',
-  'image/png': '.png',
-  'image/webp': '.webp',
-};
-
-function hasValidImageMagicBytes(buf: Buffer, mime: string): boolean {
-  if (buf.length < 12) return false;
-  if (mime === 'image/jpeg') return buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
-  if (mime === 'image/png') return buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47;
-  if (mime === 'image/webp') {
-    return buf.subarray(0, 4).toString('ascii') === 'RIFF' && buf.subarray(8, 12).toString('ascii') === 'WEBP';
-  }
-  return false;
-}
+const STAFF_ROLES = ['officer', 'dept_officer', 'analyst', 'authority', 'admin'] as const;
 
 export function createCitizenAndReportRoutes(params: {
   db: ScipStore;
   ai: ScipIntelligenceService;
   uploadDir: string;
+  mediaStorage?: ScipMediaStorage;
   requireAuth: RequestHandler;
   submitRateLimiter: RequestHandler;
 }): Router {
   const { db, ai, uploadDir, requireAuth, submitRateLimiter } = params;
   const resolvedUploadDir = path.resolve(uploadDir);
   fs.mkdirSync(resolvedUploadDir, { recursive: true });
+  const mediaStorage =
+    params.mediaStorage ?? new ScipMediaStorage({ backend: 'local', uploadDir: resolvedUploadDir });
 
   const upload = multer({
     storage: multer.memoryStorage(),
-    limits: { fileSize: 5 * 1024 * 1024, files: 4 },
+    limits: { fileSize: MAX_UPLOAD_FILE_BYTES, files: MAX_UPLOAD_FILE_COUNT },
   });
 
   const router = Router();
 
-  // Secure evidence photo upload with MIME + magic bytes check + path confinement
-  router.post('/uploads', requireAuth, submitRateLimiter, upload.array('files', 4), (req: AuthenticatedRequest, res) => {
-    const files = (req.files as Express.Multer.File[] | undefined) ?? [];
-    if (files.length === 0) {
-      res.status(400).json({ error: 'No image files received.' });
-      return;
-    }
-
-    const storedUrls: string[] = [];
-    for (const f of files) {
-      const ext = ALLOWED_IMAGE_MIMES[f.mimetype];
-      if (!ext || !hasValidImageMagicBytes(f.buffer, f.mimetype)) {
-        res.status(400).json({ error: `Unsupported or malformed image file (${f.originalname}). Allowed: JPG, PNG, WEBP.` });
+  // Secure evidence photo upload with MIME + magic bytes check + size limits + local/R2 storage
+  router.post(
+    '/uploads',
+    requireAuth,
+    submitRateLimiter,
+    wrapMulterArrayUpload(upload, 'files', MAX_UPLOAD_FILE_COUNT),
+    asyncHandler(async (req: AuthenticatedRequest, res) => {
+      const files = (req.files as Express.Multer.File[] | undefined) ?? [];
+      if (files.length === 0) {
+        res.status(400).json({ error: 'No image files received.' });
         return;
       }
-      const filename = `${crypto.randomUUID()}${ext}`;
-      const targetPath = path.resolve(resolvedUploadDir, filename);
-      if (!targetPath.startsWith(resolvedUploadDir + path.sep)) {
-        res.status(400).json({ error: 'Invalid upload destination.' });
-        return;
-      }
-      fs.writeFileSync(targetPath, f.buffer);
-      storedUrls.push(`/uploads/${filename}`);
-    }
 
-    res.status(201).json({ files: storedUrls });
-  });
+      const storedUrls: string[] = [];
+      for (const f of files) {
+        try {
+          const saved = await mediaStorage.saveImage({
+            buffer: f.buffer,
+            mimeType: f.mimetype,
+            ownerId: req.user!.id,
+          });
+          storedUrls.push(saved.url);
+        } catch (err) {
+          res.status(400).json({
+            error: (err as Error).message || `Unsupported or malformed image file (${f.originalname}). Allowed: JPG, PNG, WEBP.`,
+          });
+          return;
+        }
+      }
+
+      res.status(201).json({ files: storedUrls });
+    })
+  );
 
   router.post(
     '/ai/preview',
@@ -160,7 +136,7 @@ export function createCitizenAndReportRoutes(params: {
     asyncHandler(async (req, res) => {
       const parsed = PreviewSchema.safeParse(req.body);
       if (!parsed.success) {
-        res.status(400).json({ error: 'Invalid preview text payload.' });
+        res.status(400).json({ error: 'Invalid preview text payload.', details: formatZodError(parsed.error) });
         return;
       }
       const combined = `${parsed.data.title} ${parsed.data.description}`.trim();
@@ -178,20 +154,22 @@ export function createCitizenAndReportRoutes(params: {
     '/reports',
     requireAuth,
     asyncHandler(async (req: AuthenticatedRequest, res) => {
+      const parsedQuery = ReportsQuerySchema.safeParse(req.query);
+      if (!parsedQuery.success) {
+        res.status(400).json({ error: 'Invalid report query parameters.', details: formatZodError(parsedQuery.error) });
+        return;
+      }
+
       const actor = req.user!;
       const allReports = await db.listReports();
       let visible = await ai.scopeReportsForActor(actor, allReports);
 
-      const scope = String(req.query.scope ?? '');
+      const { scope, category, status, urgency } = parsedQuery.data;
       if (scope === 'mine') {
         visible = visible.filter((r) => r.citizenId === actor.id);
       }
 
-      const search = String(req.query.search ?? '').trim().toLowerCase();
-      const category = String(req.query.category ?? '').trim();
-      const status = String(req.query.status ?? '').trim();
-      const urgency = String(req.query.urgency ?? '').trim();
-
+      const search = (parsedQuery.data.search ?? '').toLowerCase();
       if (search) {
         visible = visible.filter(
           (r) =>
@@ -206,8 +184,8 @@ export function createCitizenAndReportRoutes(params: {
       if (status) visible = visible.filter((r) => r.status === status);
       if (urgency) visible = visible.filter((r) => r.urgency === urgency);
 
-      const page = Math.max(1, Number(req.query.page) || 1);
-      const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 25));
+      const page = parsedQuery.data.page ?? 1;
+      const limit = parsedQuery.data.limit ?? 25;
       const total = visible.length;
       const start = (page - 1) * limit;
       const items = visible.slice(start, start + limit);
@@ -223,8 +201,14 @@ export function createCitizenAndReportRoutes(params: {
     '/reports/:id',
     requireAuth,
     asyncHandler(async (req: AuthenticatedRequest, res) => {
+      const parsedParam = IdParamSchema.safeParse(req.params);
+      if (!parsedParam.success) {
+        res.status(400).json({ error: 'Invalid report ID format.', details: formatZodError(parsedParam.error) });
+        return;
+      }
+
       const actor = req.user!;
-      const report = await db.getReportById(String(req.params.id));
+      const report = await db.getReportById(parsedParam.data.id);
       if (!report) {
         res.status(404).json({ error: 'Report not found.' });
         return;
@@ -238,7 +222,7 @@ export function createCitizenAndReportRoutes(params: {
           module: 'security',
           recordId: report.id,
           userId: actor.id,
-          userEmail: actor.email,
+          userEmail: maskEmail(actor.email),
           userRole: actor.role,
           details: `Denied GET /reports/${report.id} outside actor scope (${actor.role})`,
           timestamp: new Date().toISOString(),
@@ -282,17 +266,62 @@ export function createCitizenAndReportRoutes(params: {
       const actor = req.user!;
       const parsed = CreateReportSchema.safeParse(req.body);
       if (!parsed.success) {
-        res.status(400).json({ error: 'Validation failed for grievance submission.', details: parsed.error.flatten() });
+        res.status(400).json({ error: 'Validation failed for grievance submission.', details: formatZodError(parsed.error) });
         return;
       }
 
       const data = parsed.data;
-      if (data.pinCode && !isValidPinCode(data.pinCode)) {
-        res.status(400).json({ error: 'PIN code must be a valid 6-digit Indian postal code (cannot start with 0).' });
+      const coordAssessment = assessLocationEvidence({
+        latitude: data.latitude,
+        longitude: data.longitude,
+        locationSource: data.locationSource,
+        accuracyMeters: data.locationAccuracyMeters,
+      });
+      if (!coordAssessment.valid) {
+        res.status(400).json({
+          error: coordAssessment.error || 'Invalid coordinates.',
+          details: { latitude: [coordAssessment.error || 'Invalid coordinates.'] },
+        });
         return;
       }
 
-      const now = new Date().toISOString();
+      const rawHeaderKey = req.header('idempotency-key')?.trim();
+      const idempotencyKey =
+        rawHeaderKey && rawHeaderKey.length >= 8 && rawHeaderKey.length <= 128
+          ? `web-report:${rawHeaderKey}`
+          : data.idempotencyKey
+            ? `web-report:${data.idempotencyKey}`
+            : null;
+
+      if (idempotencyKey) {
+        const cached = await db.getIdempotentSyncResponse(idempotencyKey, actor.id);
+        if (cached) {
+          res.status(200).json({ ...cached, replayed: true });
+          return;
+        }
+      }
+
+      const existingReportsBeforeTx = await db.listReports();
+      const nowMs = Date.now();
+      const normalizedTitle = data.title.trim().toLowerCase();
+      const recentDuplicate = existingReportsBeforeTx.find(
+        (r) =>
+          r.citizenId === actor.id &&
+          r.category === data.category &&
+          r.title.trim().toLowerCase() === normalizedTitle &&
+          r.status !== 'resolved' &&
+          r.status !== 'closed' &&
+          nowMs - Date.parse(r.createdAt) <= 120_000
+      );
+      if (recentDuplicate) {
+        res.status(409).json({
+          error: `Duplicate submission detected: report ${recentDuplicate.id} with the same headline and category was already submitted recently.`,
+          duplicateReportId: recentDuplicate.id,
+        });
+        return;
+      }
+
+      const now = new Date(nowMs).toISOString();
       const { savedReport, savedAnalysis } = await db.withTransaction(async () => {
         const [existingReports, existingIncidents] = await Promise.all([
           db.listReports(),
@@ -303,27 +332,9 @@ export function createCitizenAndReportRoutes(params: {
           existingReports.map((r) => r.id)
         );
 
-        // Heuristic weights for the client-declared locationSource. A declared
-        // 'gps' value is supplied by the client app and is NOT independently
-        // authenticated positioning; treat these as source-trust weights only.
-        const geoConf =
-          data.locationSource === 'gps'
-            ? 0.94
-            : data.locationSource === 'manual_map'
-              ? 0.88
-              : data.locationSource === 'geocoded'
-                ? 0.8
-                : data.locationSource === 'preset'
-                  ? 0.72
-                  : 0.55;
-
+        const geoConf = coordAssessment.geographicConfidence;
         const evidenceConf = data.images.length > 0 ? 0.92 : 0.78;
-        const integrity: Report['dataIntegrityStatus'] =
-          data.locationSource === 'gps' || data.locationSource === 'manual_map'
-            ? 'verified'
-            : data.locationSource === 'unverified'
-              ? 'unverified_coords'
-              : 'partial';
+        const integrity = coordAssessment.dataIntegrityStatus;
 
         let newReport: Report = {
           id: reportId,
@@ -371,6 +382,7 @@ export function createCitizenAndReportRoutes(params: {
           const matchingIncident = existingIncidents.find(
             (inc) =>
               inc.status !== 'resolved' &&
+              inc.status !== 'closed' &&
               inc.status !== 'dismissed' &&
               inc.reportIds.some((id) => matchedCluster.reportIds.includes(id))
           );
@@ -484,9 +496,9 @@ export function createCitizenAndReportRoutes(params: {
           module: 'reports',
           recordId: reportId,
           userId: actor.id,
-          userEmail: actor.email,
+          userEmail: maskEmail(actor.email),
           userRole: actor.role,
-          details: `Submitted report '${newReport.title}' (${newReport.category}), Risk ${analysis.riskScore}/100`,
+          details: `Submitted report '${newReport.title.slice(0, 80)}' (${newReport.category}), Risk ${analysis.riskScore}/100, geo=${coordAssessment.locationEvidence}`,
           timestamp: now,
         });
 
@@ -503,6 +515,16 @@ export function createCitizenAndReportRoutes(params: {
           createdAt: now,
         });
 
+        if (idempotencyKey) {
+          await db.saveIdempotentSyncResponse(
+            idempotencyKey,
+            actor.id,
+            'web-portal',
+            { report: newReport, analysis },
+            now
+          );
+        }
+
         return { savedReport: newReport, savedAnalysis: analysis };
       });
 
@@ -510,12 +532,166 @@ export function createCitizenAndReportRoutes(params: {
     })
   );
 
+  router.patch(
+    '/reports/:id',
+    requireAuth,
+    asyncHandler(async (req: AuthenticatedRequest, res) => {
+      const parsedParam = IdParamSchema.safeParse(req.params);
+      if (!parsedParam.success) {
+        res.status(400).json({ error: 'Invalid report ID format.', details: formatZodError(parsedParam.error) });
+        return;
+      }
+
+      const actor = req.user!;
+      const existing = await db.getReportById(parsedParam.data.id);
+      if (!existing) {
+        res.status(404).json({ error: 'Report not found.' });
+        return;
+      }
+
+      if (existing.citizenId !== actor.id && actor.role !== 'admin') {
+        await db.insertAuditLog({
+          id: `AUD-${Date.now()}-${crypto.randomInt(100, 999)}`,
+          action: 'RBAC_ACCESS_DENIED',
+          module: 'security',
+          recordId: existing.id,
+          userId: actor.id,
+          userEmail: maskEmail(actor.email),
+          userRole: actor.role,
+          details: `Denied PATCH /reports/${existing.id} by non-owner (${actor.role})`,
+          timestamp: new Date().toISOString(),
+        });
+        res.status(403).json({ error: 'Only the report submitter or an administrator can edit this grievance.' });
+        return;
+      }
+
+      if (!REPORT_EDITABLE_STATUSES.has(existing.status)) {
+        res.status(409).json({
+          error: `Grievances in '${existing.status}' status can no longer be edited.`,
+        });
+        return;
+      }
+
+      const parsed = EditReportSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'Validation failed for report edit.', details: formatZodError(parsed.error) });
+        return;
+      }
+
+      const patch = parsed.data;
+      const nextLat = patch.latitude ?? existing.latitude;
+      const nextLng = patch.longitude ?? existing.longitude;
+      const nextSource = patch.locationSource ?? existing.locationSource;
+      const nextAccuracy =
+        patch.locationAccuracyMeters !== undefined
+          ? patch.locationAccuracyMeters
+          : existing.locationAccuracyMeters;
+
+      const coordAssessment = assessLocationEvidence({
+        latitude: nextLat,
+        longitude: nextLng,
+        locationSource: nextSource,
+        accuracyMeters: nextAccuracy,
+      });
+      if (!coordAssessment.valid) {
+        res.status(400).json({
+          error: coordAssessment.error || 'Invalid coordinates.',
+          details: { latitude: [coordAssessment.error || 'Invalid coordinates.'] },
+        });
+        return;
+      }
+
+      const nextImages = patch.images ?? existing.images;
+      const now = new Date().toISOString();
+      const updatedReport: Report = {
+        ...existing,
+        title: patch.title ?? existing.title,
+        description: patch.description ?? existing.description,
+        category: (patch.category as ReportCategory | undefined) ?? existing.category,
+        urgency: (patch.urgency as UrgencyLevel | undefined) ?? existing.urgency,
+        locationName: patch.locationName ?? existing.locationName,
+        latitude: nextLat,
+        longitude: nextLng,
+        stateId: patch.stateId !== undefined ? patch.stateId : existing.stateId,
+        districtId: patch.districtId !== undefined ? patch.districtId : existing.districtId,
+        subDistrictId: patch.subDistrictId !== undefined ? patch.subDistrictId : existing.subDistrictId,
+        blockId: patch.blockId !== undefined ? patch.blockId : existing.blockId,
+        localityId: patch.localityId !== undefined ? patch.localityId : existing.localityId,
+        pinCode: patch.pinCode !== undefined ? patch.pinCode : existing.pinCode,
+        locationSource: nextSource,
+        locationAccuracyMeters: nextAccuracy,
+        address: patch.address !== undefined ? patch.address : existing.address,
+        landmark: patch.landmark !== undefined ? patch.landmark : existing.landmark,
+        images: nextImages,
+        geographicConfidence: coordAssessment.geographicConfidence,
+        evidenceConfidence: nextImages.length > 0 ? 0.92 : 0.78,
+        dataIntegrityStatus: coordAssessment.dataIntegrityStatus,
+        updatedAt: now,
+      };
+
+      const savedAnalysis = await db.withTransaction(async () => {
+        await db.upsertReport(updatedReport);
+        if (updatedReport.category !== existing.category) {
+          const mapping = await db.getDepartmentCategoryMapping(updatedReport.category);
+          if (mapping) {
+            await db.upsertReportDepartmentAttribution({
+              reportId: updatedReport.id,
+              departmentId: mapping.departmentId,
+              source: 'category_mapping',
+              createdAt: now,
+              updatedAt: now,
+            });
+          }
+        }
+        const allReports = await db.listReports();
+        const analysis = ai.analyzeReport(updatedReport, allReports.filter((r) => r.id !== updatedReport.id));
+        analysis.incidentClusterId = updatedReport.incidentId;
+        await db.saveAnalysis(analysis);
+
+        const attr = await db.getReportDepartmentAttribution(updatedReport.id);
+        await db.recordLifecycleEvent({
+          entityType: 'report',
+          entityId: updatedReport.id,
+          eventType: 'report_edited',
+          fromStatus: existing.status,
+          toStatus: updatedReport.status,
+          departmentId: attr?.departmentId ?? null,
+          actorId: actor.id,
+          actorRole: actor.role,
+          isHuman: true,
+          eventAt: now,
+          metadata: { editedFields: Object.keys(patch) },
+        });
+        await db.insertAuditLog({
+          id: `AUD-${Date.now()}-${crypto.randomInt(100, 999)}`,
+          action: 'REPORT_EDITED',
+          module: 'reports',
+          recordId: updatedReport.id,
+          userId: actor.id,
+          userEmail: maskEmail(actor.email),
+          userRole: actor.role,
+          details: `Updated report ${updatedReport.id} fields: ${Object.keys(patch).join(', ')}`,
+          timestamp: now,
+        });
+        return analysis;
+      });
+
+      res.json({ report: updatedReport, analysis: savedAnalysis });
+    })
+  );
+
   router.delete(
     '/reports/:id',
     requireAuth,
     asyncHandler(async (req: AuthenticatedRequest, res) => {
+      const parsedParam = IdParamSchema.safeParse(req.params);
+      if (!parsedParam.success) {
+        res.status(400).json({ error: 'Invalid report ID format.', details: formatZodError(parsedParam.error) });
+        return;
+      }
+
       const actor = req.user!;
-      const report = await db.getReportById(String(req.params.id));
+      const report = await db.getReportById(parsedParam.data.id);
       if (!report) {
         res.status(404).json({ error: 'Report not found.' });
         return;
@@ -527,7 +703,7 @@ export function createCitizenAndReportRoutes(params: {
           module: 'security',
           recordId: report.id,
           userId: actor.id,
-          userEmail: actor.email,
+          userEmail: maskEmail(actor.email),
           userRole: actor.role,
           details: `Denied DELETE /reports/${report.id} by non-owner (${actor.role})`,
           timestamp: new Date().toISOString(),
@@ -548,7 +724,7 @@ export function createCitizenAndReportRoutes(params: {
           module: 'reports',
           recordId: report.id,
           userId: actor.id,
-          userEmail: actor.email,
+          userEmail: maskEmail(actor.email),
           userRole: actor.role,
           details: `${actor.name} withdrew report ${report.id}`,
           timestamp: new Date().toISOString(),
@@ -570,7 +746,12 @@ export function createCitizenAndReportRoutes(params: {
     '/notifications/:id/read',
     requireAuth,
     asyncHandler(async (req: AuthenticatedRequest, res) => {
-      await db.markNotificationRead(String(req.params.id), req.user!.id);
+      const parsedParam = IdParamSchema.safeParse(req.params);
+      if (!parsedParam.success) {
+        res.status(400).json({ error: 'Invalid notification ID format.' });
+        return;
+      }
+      await db.markNotificationRead(parsedParam.data.id, req.user!.id);
       res.json({ ok: true });
     })
   );
@@ -598,7 +779,7 @@ export function createCitizenAndReportRoutes(params: {
       if (!parsed.success) {
         res.status(400).json({
           error: 'Invalid query parameters.',
-          details: parsed.error.flatten().fieldErrors,
+          details: formatZodError(parsed.error),
         });
         return;
       }
@@ -644,7 +825,22 @@ export function createCitizenAndReportRoutes(params: {
     '/reports/:reportId/priority',
     requireAuth,
     asyncHandler(async (req: AuthenticatedRequest, res) => {
-      const assessment = await priorityService.getLatest(String(req.params.reportId));
+      const parsedParam = ReportIdParamSchema.safeParse(req.params);
+      if (!parsedParam.success) {
+        res.status(400).json({ error: 'Invalid report ID format.' });
+        return;
+      }
+      const report = await db.getReportById(parsedParam.data.reportId);
+      if (!report) {
+        res.status(404).json({ error: 'Report not found.' });
+        return;
+      }
+      const visible = await ai.scopeReportsForActor(req.user!, [report]);
+      if (visible.length === 0) {
+        res.status(403).json({ error: 'You are not authorized to access this report priority.' });
+        return;
+      }
+      const assessment = await priorityService.getLatest(report.id);
       if (!assessment) {
         res.status(404).json({ error: 'Assessment not found.' });
         return;
@@ -657,7 +853,22 @@ export function createCitizenAndReportRoutes(params: {
     '/reports/:reportId/priority/history',
     requireAuth,
     asyncHandler(async (req: AuthenticatedRequest, res) => {
-      res.json({ items: await priorityService.getHistory(String(req.params.reportId)) });
+      const parsedParam = ReportIdParamSchema.safeParse(req.params);
+      if (!parsedParam.success) {
+        res.status(400).json({ error: 'Invalid report ID format.' });
+        return;
+      }
+      const report = await db.getReportById(parsedParam.data.reportId);
+      if (!report) {
+        res.status(404).json({ error: 'Report not found.' });
+        return;
+      }
+      const visible = await ai.scopeReportsForActor(req.user!, [report]);
+      if (visible.length === 0) {
+        res.status(403).json({ error: 'You are not authorized to access this report priority history.' });
+        return;
+      }
+      res.json({ items: await priorityService.getHistory(report.id) });
     })
   );
 
@@ -665,8 +876,27 @@ export function createCitizenAndReportRoutes(params: {
     '/reports/:reportId/priority/assess',
     requireAuth,
     asyncHandler(async (req: AuthenticatedRequest, res) => {
+      const actor = req.user!;
+      if (!STAFF_ROLES.includes(actor.role as (typeof STAFF_ROLES)[number])) {
+        res.status(403).json({ error: 'Only authorized staff may trigger priority assessment.' });
+        return;
+      }
+      const parsedParam = ReportIdParamSchema.safeParse(req.params);
+      if (!parsedParam.success) {
+        res.status(400).json({ error: 'Invalid report ID format.' });
+        return;
+      }
+      const report = await db.getReportById(parsedParam.data.reportId);
+      if (!report) {
+        res.status(404).json({ error: 'Report not found.' });
+        return;
+      }
+      if ((await ai.scopeReportsForActor(actor, [report])).length === 0) {
+        res.status(403).json({ error: 'Report is outside your authorized scope.' });
+        return;
+      }
       try {
-        const assessment = await priorityService.assessReport(String(req.params.reportId));
+        const assessment = await priorityService.assessReport(report.id);
         res.status(201).json(assessment);
       } catch (err) {
         res.status(400).json({ error: (err as Error).message || 'Assessment failed.' });
@@ -679,13 +909,18 @@ export function createCitizenAndReportRoutes(params: {
     requireAuth,
     asyncHandler(async (req: AuthenticatedRequest, res) => {
       const actor = req.user!;
-      if (!['officer', 'dept_officer', 'analyst', 'authority', 'admin'].includes(actor.role)) {
+      if (!STAFF_ROLES.includes(actor.role as (typeof STAFF_ROLES)[number])) {
         res.status(403).json({ error: 'Insufficient permissions for this operation.' });
         return;
       }
+      const parsedQuery = OfficerReportsQuerySchema.safeParse(req.query);
+      if (!parsedQuery.success) {
+        res.status(400).json({ error: 'Invalid officer queue query parameters.', details: formatZodError(parsedQuery.error) });
+        return;
+      }
       const all = await ai.scopeReportsForActor(actor, await db.listReports());
-      const search = String(req.query.search ?? '').trim().toLowerCase();
-      const status = String(req.query.status ?? '').trim();
+      const search = (parsedQuery.data.search ?? '').toLowerCase();
+      const status = parsedQuery.data.status ?? '';
       let visible = all;
       if (search) {
         visible = visible.filter(
@@ -696,15 +931,15 @@ export function createCitizenAndReportRoutes(params: {
         );
       }
       if (status) visible = visible.filter((r) => r.status === status);
-      const priorityFilter = String(req.query.priority ?? '').trim();
+      const priorityFilter = parsedQuery.data.priority ?? '';
       const withAssessments = await Promise.all(
         visible.map(async (r) => ({ report: r, assessment: await priorityService.getLatest(r.id) }))
       );
       const filtered = priorityFilter
         ? withAssessments.filter((x) => x.assessment?.priority === priorityFilter)
         : withAssessments;
-      const page = Math.max(1, Number(req.query.page) || 1);
-      const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 25));
+      const page = parsedQuery.data.page ?? 1;
+      const limit = parsedQuery.data.limit ?? 25;
       const total = filtered.length;
       const start = (page - 1) * limit;
       const items = filtered.slice(start, start + limit).map(({ report: r, assessment }) => ({
@@ -732,12 +967,17 @@ export function createCitizenAndReportRoutes(params: {
     requireAuth,
     asyncHandler(async (req: AuthenticatedRequest, res) => {
       const actor = req.user!;
-      if (!['officer', 'dept_officer', 'analyst', 'authority', 'admin'].includes(actor.role)) {
+      if (!STAFF_ROLES.includes(actor.role as (typeof STAFF_ROLES)[number])) {
         res.status(403).json({ error: 'Insufficient permissions for this operation.' });
         return;
       }
+      const parsedParam = ReportIdParamSchema.safeParse(req.params);
+      if (!parsedParam.success) {
+        res.status(400).json({ error: 'Invalid report ID format.' });
+        return;
+      }
       try {
-        const decision = await decisionService.acceptRecommendation(String(req.params.reportId), actor.id);
+        const decision = await decisionService.acceptRecommendation(parsedParam.data.reportId, actor.id);
         res.status(201).json(decision);
       } catch (err) {
         res.status(400).json({ error: (err as Error).message || 'Decision failed.' });
@@ -750,26 +990,26 @@ export function createCitizenAndReportRoutes(params: {
     requireAuth,
     asyncHandler(async (req: AuthenticatedRequest, res) => {
       const actor = req.user!;
-      if (!['officer', 'dept_officer', 'analyst', 'authority', 'admin'].includes(actor.role)) {
+      if (!STAFF_ROLES.includes(actor.role as (typeof STAFF_ROLES)[number])) {
         res.status(403).json({ error: 'Insufficient permissions for this operation.' });
         return;
       }
-      const priority = String(req.body?.priority ?? '').trim();
-      const reason = String(req.body?.reason ?? '').trim();
-      if (!['P0', 'P1', 'P2', 'P3'].includes(priority)) {
-        res.status(400).json({ error: 'Invalid priority.' });
+      const parsedParam = ReportIdParamSchema.safeParse(req.params);
+      if (!parsedParam.success) {
+        res.status(400).json({ error: 'Invalid report ID format.' });
         return;
       }
-      if (!reason) {
-        res.status(400).json({ error: 'Override reason is required.' });
+      const parsed = PriorityDecisionOverrideSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'Invalid override decision payload.', details: formatZodError(parsed.error) });
         return;
       }
       try {
         const decision = await decisionService.overridePriority(
-          String(req.params.reportId),
+          parsedParam.data.reportId,
           actor.id,
-          priority as 'P0' | 'P1' | 'P2' | 'P3',
-          reason
+          parsed.data.priority,
+          parsed.data.reason
         );
         res.status(201).json(decision);
       } catch (err) {
@@ -783,11 +1023,16 @@ export function createCitizenAndReportRoutes(params: {
     requireAuth,
     asyncHandler(async (req: AuthenticatedRequest, res) => {
       const actor = req.user!;
-      if (!['officer', 'dept_officer', 'analyst', 'authority', 'admin'].includes(actor.role)) {
+      if (!STAFF_ROLES.includes(actor.role as (typeof STAFF_ROLES)[number])) {
         res.status(403).json({ error: 'Insufficient permissions for this operation.' });
         return;
       }
-      const decision = await decisionService.getCurrentDecision(String(req.params.reportId), actor.id);
+      const parsedParam = ReportIdParamSchema.safeParse(req.params);
+      if (!parsedParam.success) {
+        res.status(400).json({ error: 'Invalid report ID format.' });
+        return;
+      }
+      const decision = await decisionService.getCurrentDecision(parsedParam.data.reportId, actor.id);
       if (!decision) {
         res.status(404).json({ error: 'No decision found.' });
         return;
@@ -801,11 +1046,16 @@ export function createCitizenAndReportRoutes(params: {
     requireAuth,
     asyncHandler(async (req: AuthenticatedRequest, res) => {
       const actor = req.user!;
-      if (!['officer', 'dept_officer', 'analyst', 'authority', 'admin'].includes(actor.role)) {
+      if (!STAFF_ROLES.includes(actor.role as (typeof STAFF_ROLES)[number])) {
         res.status(403).json({ error: 'Insufficient permissions for this operation.' });
         return;
       }
-      res.json({ items: await decisionService.getDecisionHistory(String(req.params.reportId), actor.id) });
+      const parsedParam = ReportIdParamSchema.safeParse(req.params);
+      if (!parsedParam.success) {
+        res.status(400).json({ error: 'Invalid report ID format.' });
+        return;
+      }
+      res.json({ items: await decisionService.getDecisionHistory(parsedParam.data.reportId, actor.id) });
     })
   );
 

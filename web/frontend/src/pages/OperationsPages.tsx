@@ -21,7 +21,8 @@ import type {
   RiskScore,
   User,
 } from '../types';
-import { EmptyState, ErrorAlert, PriorityBadge, StatusBadge, UrgencyBadge } from '../components/UiPrimitives';
+import { EmptyState, ErrorAlert, FieldError, PriorityBadge, StatusBadge, UrgencyBadge } from '../components/UiPrimitives';
+import { getAllowedIncidentTransitions, validateRequiredText } from '../lib/validation';
 import { DepartmentPerformanceDashboard } from '../components/DepartmentPerformanceDashboard';
 
 interface AnalyticsPayload {
@@ -325,6 +326,7 @@ export function OperationsIncidentDetailPage() {
 
   const [reviewStatus, setReviewStatus] = useState<IncidentStatus>('confirmed');
   const [notes, setNotes] = useState('');
+  const [reviewFieldErrors, setReviewFieldErrors] = useState<Record<string, string>>({});
   const [assignedDepartmentId, setAssignedDepartmentId] = useState('');
   const [assignedOfficerId, setAssignedOfficerId] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -373,7 +375,18 @@ export function OperationsIncidentDetailPage() {
 
   const handleReviewSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!id) return;
+    if (!id || !incident || submitting) return;
+    const notesErr = validateRequiredText(notes, 'Verification / resolution notes', 2, 1000);
+    const allowedStatuses = getAllowedIncidentTransitions(incident.status);
+    const statusErr = allowedStatuses.includes(reviewStatus)
+      ? null
+      : `Cannot transition incident directly from ${incident.status} to ${reviewStatus}.`;
+    const errs: Record<string, string> = {};
+    if (notesErr) errs.notes = notesErr;
+    if (statusErr) errs.status = statusErr;
+    setReviewFieldErrors(errs);
+    if (Object.keys(errs).length > 0) return;
+
     setSubmitting(true);
     setError(null);
     setFeedback(null);
@@ -384,7 +397,7 @@ export function OperationsIncidentDetailPage() {
           method: 'PATCH',
           body: JSON.stringify({
             status: reviewStatus,
-            notes,
+            notes: notes.trim(),
             assignedDepartmentId: assignedDepartmentId || null,
             assignedOfficerId: assignedOfficerId || null,
           }),
@@ -498,7 +511,7 @@ export function OperationsIncidentDetailPage() {
         )}
 
         {canReview ? (
-          <form onSubmit={handleReviewSubmit} className="rounded-lg border border-slate-200 bg-white p-5 space-y-3.5">
+          <form noValidate onSubmit={handleReviewSubmit} className="rounded-lg border border-slate-200 bg-white p-5 space-y-3.5">
             <div className="flex items-center gap-2">
               <ShieldAlert className="w-4 h-4 text-[#0F766E]" />
               <h2 className="text-sm font-semibold text-[#0F2537]">Human Verification & Assignment</h2>
@@ -506,22 +519,25 @@ export function OperationsIncidentDetailPage() {
 
             <div className="grid sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Decision Status</label>
+                <label htmlFor="incident-review-status" className="block text-xs font-medium text-slate-700 mb-1">Decision Status</label>
                 <select
+                  id="incident-review-status"
                   value={reviewStatus}
                   onChange={(e) => setReviewStatus(e.target.value as IncidentStatus)}
                   className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
                 >
-                  {['under_review', 'confirmed', 'in_progress', 'resolved', 'closed', 'dismissed'].map((s) => (
+                  {getAllowedIncidentTransitions(incident.status).map((s) => (
                     <option key={s} value={s}>
                       {s.replace(/_/g, ' ')}
                     </option>
                   ))}
                 </select>
+                <FieldError message={reviewFieldErrors.status} />
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Assign Department</label>
+                <label htmlFor="incident-review-dept" className="block text-xs font-medium text-slate-700 mb-1">Assign Department</label>
                 <select
+                  id="incident-review-dept"
                   value={assignedDepartmentId}
                   onChange={(e) => setAssignedDepartmentId(e.target.value)}
                   className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
@@ -537,8 +553,9 @@ export function OperationsIncidentDetailPage() {
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Assign Field Officer</label>
+              <label htmlFor="incident-review-officer" className="block text-xs font-medium text-slate-700 mb-1">Assign Field Officer</label>
               <select
+                id="incident-review-officer"
                 value={assignedOfficerId}
                 onChange={(e) => setAssignedOfficerId(e.target.value)}
                 className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
@@ -553,16 +570,26 @@ export function OperationsIncidentDetailPage() {
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Verification / Resolution Notes</label>
+              <label htmlFor="incident-review-notes" className="block text-xs font-medium text-slate-700 mb-1">Verification / Resolution Notes</label>
               <textarea
+                id="incident-review-notes"
                 rows={3}
-                required
-                minLength={2}
+                aria-invalid={Boolean(reviewFieldErrors.notes)}
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
+                onBlur={() =>
+                  setReviewFieldErrors((p) => {
+                    const next = { ...p };
+                    const msg = validateRequiredText(notes, 'Verification / resolution notes', 2, 1000);
+                    if (msg) next.notes = msg;
+                    else delete next.notes;
+                    return next;
+                  })
+                }
                 placeholder="Document site verification findings, crew dispatch, or closure evidence..."
                 className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
               />
+              <FieldError message={reviewFieldErrors.notes} />
             </div>
 
             <button
@@ -661,6 +688,9 @@ export function OperationsAssignmentsPage() {
 
   const [verifyTargetId, setVerifyTargetId] = useState<string | null>(null);
   const [verifyRemarks, setVerifyRemarks] = useState('');
+  const [inspectionErrors, setInspectionErrors] = useState<Record<string, string>>({});
+  const [submittingInspection, setSubmittingInspection] = useState(false);
+  const [verifyingInspection, setVerifyingInspection] = useState(false);
 
   const canLogInspection = user && (user.role === 'officer' || user.role === 'admin');
   const canVerifyInspection = user && ['dept_officer', 'authority', 'admin'].includes(user.role);
@@ -692,6 +722,17 @@ export function OperationsAssignmentsPage() {
 
   const submitInspection = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submittingInspection) return;
+    const obsErr = validateRequiredText(observations, 'Field observations', 8, 1500);
+    const actErr = validateRequiredText(recommendedAction, 'Recommended engineering action', 5, 500);
+    const errs: Record<string, string> = {};
+    if (!incidentId) errs.incidentId = 'Select an incident.';
+    if (obsErr) errs.observations = obsErr;
+    if (actErr) errs.recommendedAction = actErr;
+    setInspectionErrors(errs);
+    if (Object.keys(errs).length > 0) return;
+
+    setSubmittingInspection(true);
     setError(null);
     setNotice(null);
     try {
@@ -700,37 +741,49 @@ export function OperationsAssignmentsPage() {
         body: JSON.stringify({
           incidentId,
           verifiedStatus,
-          observations,
-          recommendedAction,
+          observations: observations.trim(),
+          recommendedAction: recommendedAction.trim(),
           checklist,
           evidencePhotos: [],
         }),
       });
       setObservations('');
       setRecommendedAction('');
+      setInspectionErrors({});
       setNotice('Field inspection docket submitted.');
       await load();
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'Unable to submit inspection.');
+    } finally {
+      setSubmittingInspection(false);
     }
   };
 
   const submitVerify = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!verifyTargetId) return;
+    if (!verifyTargetId || verifyingInspection) return;
+    const remErr = validateRequiredText(verifyRemarks, 'Verification remarks', 2, 1000);
+    if (remErr) {
+      setInspectionErrors((p) => ({ ...p, verifyRemarks: remErr }));
+      return;
+    }
+    setVerifyingInspection(true);
     setError(null);
     setNotice(null);
     try {
       await apiRequest(`/operations/inspections/${encodeURIComponent(verifyTargetId)}/verify`, {
         method: 'PATCH',
-        body: JSON.stringify({ remarks: verifyRemarks }),
+        body: JSON.stringify({ remarks: verifyRemarks.trim() }),
       });
       setVerifyTargetId(null);
       setVerifyRemarks('');
+      setInspectionErrors({});
       setNotice('Inspection docket verified at department desk.');
       await load();
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'Unable to verify inspection.');
+    } finally {
+      setVerifyingInspection(false);
     }
   };
 
@@ -751,7 +804,7 @@ export function OperationsAssignmentsPage() {
       )}
 
       {canLogInspection && incidents.length > 0 && (
-        <form onSubmit={submitInspection} className="rounded-lg border border-slate-200 bg-white p-5 space-y-4">
+        <form noValidate onSubmit={submitInspection} className="rounded-lg border border-slate-200 bg-white p-5 space-y-4">
           <div className="flex items-center gap-2">
             <ClipboardCheck className="w-4 h-4 text-[#0F766E]" />
             <h2 className="text-sm font-semibold text-[#0F2537]">Submit Field Inspection Checklist</h2>
@@ -759,8 +812,9 @@ export function OperationsAssignmentsPage() {
 
           <div className="grid sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Target Incident</label>
+              <label htmlFor="insp-incident" className="block text-xs font-medium text-slate-700 mb-1">Target Incident</label>
               <select
+                id="insp-incident"
                 value={incidentId}
                 onChange={(e) => setIncidentId(e.target.value)}
                 className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
@@ -771,10 +825,12 @@ export function OperationsAssignmentsPage() {
                   </option>
                 ))}
               </select>
+              <FieldError message={inspectionErrors.incidentId} />
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Ground Match Outcome</label>
+              <label htmlFor="insp-outcome" className="block text-xs font-medium text-slate-700 mb-1">Ground Match Outcome</label>
               <select
+                id="insp-outcome"
                 value={verifiedStatus}
                 onChange={(e) => setVerifiedStatus(e.target.value as 'verified_match' | 'partial' | 'disputed')}
                 className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
@@ -807,36 +863,57 @@ export function OperationsAssignmentsPage() {
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">Field Observations</label>
+            <label htmlFor="insp-observations" className="block text-xs font-medium text-slate-700 mb-1">Field Observations</label>
             <textarea
-              required
-              minLength={8}
+              id="insp-observations"
               rows={2}
+              aria-invalid={Boolean(inspectionErrors.observations)}
               value={observations}
               onChange={(e) => setObservations(e.target.value)}
+              onBlur={() =>
+                setInspectionErrors((p) => {
+                  const next = { ...p };
+                  const m = validateRequiredText(observations, 'Field observations', 8, 1500);
+                  if (m) next.observations = m;
+                  else delete next.observations;
+                  return next;
+                })
+              }
               placeholder="Describe exact ground conditions, measurements, and hazards..."
               className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
             />
+            <FieldError message={inspectionErrors.observations} />
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">Recommended Engineering Action</label>
+            <label htmlFor="insp-action" className="block text-xs font-medium text-slate-700 mb-1">Recommended Engineering Action</label>
             <input
+              id="insp-action"
               type="text"
-              required
-              minLength={5}
+              aria-invalid={Boolean(inspectionErrors.recommendedAction)}
               value={recommendedAction}
               onChange={(e) => setRecommendedAction(e.target.value)}
+              onBlur={() =>
+                setInspectionErrors((p) => {
+                  const next = { ...p };
+                  const m = validateRequiredText(recommendedAction, 'Recommended engineering action', 5, 500);
+                  if (m) next.recommendedAction = m;
+                  else delete next.recommendedAction;
+                  return next;
+                })
+              }
               placeholder="e.g., Deploy sump pump crew and barricade 15m perimeter"
               className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
             />
+            <FieldError message={inspectionErrors.recommendedAction} />
           </div>
 
           <button
             type="submit"
-            className="rounded-lg bg-[#0F766E] px-4 py-2 text-xs font-medium text-white hover:bg-[#0D655E]"
+            disabled={submittingInspection}
+            className="rounded-lg bg-[#0F766E] px-4 py-2 text-xs font-medium text-white hover:bg-[#0D655E] disabled:opacity-50"
           >
-            Log Field Inspection
+            {submittingInspection ? 'Submitting…' : 'Log Field Inspection'}
           </button>
         </form>
       )}
@@ -874,29 +951,36 @@ export function OperationsAssignmentsPage() {
               {canVerifyInspection && !ins.departmentVerified && (
                 <div className="pt-2 border-t border-slate-100">
                   {verifyTargetId === ins.id ? (
-                    <form onSubmit={submitVerify} className="flex flex-col sm:flex-row gap-2">
-                      <input
-                        type="text"
-                        required
-                        minLength={2}
-                        value={verifyRemarks}
-                        onChange={(e) => setVerifyRemarks(e.target.value)}
-                        placeholder="Department desk verification remarks..."
-                        className="flex-1 rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
-                      />
-                      <button
-                        type="submit"
-                        className="rounded-lg bg-[#0F2537] px-3 py-1.5 text-xs font-medium text-white"
-                      >
-                        Confirm Sign-Off
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setVerifyTargetId(null)}
-                        className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
-                      >
-                        Cancel
-                      </button>
+                    <form noValidate onSubmit={submitVerify} className="space-y-1">
+                      <div className="flex flex-col sm:flex-row gap-2">
+                        <input
+                          type="text"
+                          aria-label="Verification remarks"
+                          value={verifyRemarks}
+                          onChange={(e) => setVerifyRemarks(e.target.value)}
+                          placeholder="Department desk verification remarks..."
+                          className="flex-1 rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
+                        />
+                        <button
+                          type="submit"
+                          disabled={verifyingInspection}
+                          className="rounded-lg bg-[#0F2537] px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50"
+                        >
+                          {verifyingInspection ? 'Signing Off…' : 'Confirm Sign-Off'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={verifyingInspection}
+                          onClick={() => {
+                            setVerifyTargetId(null);
+                            setInspectionErrors({});
+                          }}
+                          className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                      <FieldError message={inspectionErrors.verifyRemarks} />
                     </form>
                   ) : (
                     <button

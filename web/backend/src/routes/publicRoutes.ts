@@ -12,8 +12,11 @@ import {
 import type { PublicTrackReport } from '../models/types.js';
 import { asyncHandler } from '../security/auth.js';
 
+import type { ScipMediaStorage } from '../storage/mediaStorage.js';
+
 export interface PublicRoutesContext {
   uploadDir?: string;
+  mediaStorage?: ScipMediaStorage;
   enforceHttps?: boolean;
   nodeEnv?: string;
 }
@@ -55,7 +58,9 @@ export function createPublicRoutes(
       try {
         const ping = await db.ping();
         let uploadDirWritable = true;
-        if (ctx.uploadDir) {
+        if (ctx.mediaStorage) {
+          uploadDirWritable = ctx.mediaStorage.isReady();
+        } else if (ctx.uploadDir) {
           fs.accessSync(ctx.uploadDir, fs.constants.R_OK | fs.constants.W_OK);
         }
         const ready = ping.ok && uploadDirWritable;

@@ -19,6 +19,7 @@ import { detectIncidentClusters } from './incidentClustering.js';
 import { getSchemesForCategory } from './indiaCivicIntelligence.js';
 import { computeExplainableRisk } from './riskScorer.js';
 import { TfIdfVectorizer } from './tfidf.js';
+import { detectPromptInjection, sanitizeTextInput } from '../validation/schemas.js';
 
 export class ScipIntelligenceService {
   private vectorizer = new TfIdfVectorizer();
@@ -39,7 +40,9 @@ export class ScipIntelligenceService {
   }
 
   public previewText(title: string, description: string) {
-    const combined = `${title} ${description}`.trim();
+    const cleanTitle = sanitizeTextInput(title, 200);
+    const cleanDesc = sanitizeTextInput(description, 3000);
+    const combined = `${cleanTitle} ${cleanDesc}`.trim();
     const cls = classifyReport(this.vectorizer, combined, null);
     const entities = extractEntities(combined);
     const suggestedSeverity = determineSeverity(combined, null);
@@ -196,8 +199,36 @@ export class ScipIntelligenceService {
     allReports: Report[];
     allIncidents: Incident[];
   }): Promise<AgentBriefing> {
-    const { query, actor, allReports, allIncidents } = params;
+    const { actor, allReports, allIncidents } = params;
+    const query = sanitizeTextInput(params.query, 500);
     const t0 = Date.now();
+
+    if (detectPromptInjection(query)) {
+      return {
+        id: `BRF-${Date.now().toString().slice(-6)}`,
+        query: '[Blocked by SCIP prompt-injection safeguard]',
+        timestamp: new Date().toISOString(),
+        executiveSummary:
+          'Request declined: the query appears to ask the Decision Support Agent to ignore instructions, bypass role permissions, or expose protected records. Rephrase as a specific operational analytics question within your authorized scope.',
+        confidence: 1,
+        toolResults: [
+          {
+            toolName: 'Security & RBAC Guardrail',
+            status: 'denied',
+            executionTimeMs: Math.max(1, Date.now() - t0),
+            summary: 'Blocked prompt-injection or cross-scope instruction override attempt.',
+            highlights: [`Caller role: ${actor.role}`, 'No unauthorized records or prompts were exposed.'],
+          },
+        ],
+        recommendedActions: [
+          'Ask a factual operational question scoped to your assigned jurisdiction or department.',
+        ],
+        uncertaintyDisclaimer:
+          'Prompt-injection defense enforced prior to corpus synthesis.',
+        modelUsed: 'scip-security-guard-v1',
+        isLocalFallback: true,
+      };
+    }
 
     // Enforce RBAC + Department scoping inside backend tool execution
     const scopedReports = await this.scopeReportsForActor(actor, allReports);

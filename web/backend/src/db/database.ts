@@ -41,6 +41,7 @@ import type {
   UserRole,
 } from '../models/types.js';
 import { REPORT_CATEGORIES } from '../models/types.js';
+import type { OtpChannel, OtpChallengeRecord } from '../security/otpVerification.js';
 
 export interface DepartmentPerformanceFilters {
   departmentId?: string;
@@ -667,6 +668,39 @@ export class ScipDatabase {
         throw error;
       }
     }
+
+    if (!applied.has(6)) {
+      this.db.exec('BEGIN IMMEDIATE');
+      try {
+        this.db.exec(`
+          CREATE TABLE IF NOT EXISTS verification_challenges (
+            id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            channel TEXT NOT NULL CHECK (channel IN ('email', 'sms')),
+            target_masked TEXT NOT NULL,
+            code_hash TEXT NOT NULL,
+            attempts INTEGER NOT NULL DEFAULT 0,
+            max_attempts INTEGER NOT NULL DEFAULT 5,
+            expires_at TEXT NOT NULL,
+            resend_available_at TEXT NOT NULL,
+            consumed_at TEXT,
+            created_at TEXT NOT NULL
+          );
+          CREATE INDEX IF NOT EXISTS idx_verification_challenges_user
+            ON verification_challenges(user_id, channel, created_at DESC);
+        `);
+        this.db.prepare('INSERT OR IGNORE INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)')
+          .run(6, 'verification_challenges_and_integrity', now);
+        this.db.exec('COMMIT');
+      } catch (error) {
+        try {
+          this.db.exec('ROLLBACK');
+        } catch {
+          // Ignore rollback failure when SQLite has already aborted the transaction.
+        }
+        throw error;
+      }
+    }
   }
 
   private txDepth = 0;
@@ -776,6 +810,7 @@ export class ScipDatabase {
       'ai_messages',
       'citizen_response_drafts',
       'official_responses',
+      'verification_challenges',
     ] as const;
     const out: Record<string, number> = {};
     for (const t of tables) {
@@ -920,6 +955,8 @@ export class ScipDatabase {
           department_name = excluded.department_name,
           phone = excluded.phone,
           status = excluded.status,
+          email_verified = excluded.email_verified,
+          phone_verified = excluded.phone_verified,
           preferred_language = excluded.preferred_language,
           password_hash = excluded.password_hash,
           token_not_before_ms = excluded.token_not_before_ms,
@@ -1996,10 +2033,27 @@ export class ScipDatabase {
           title = excluded.title,
           description = excluded.description,
           category_name = excluded.category_name,
+          subcategory = excluded.subcategory,
+          location_name = excluded.location_name,
+          latitude = excluded.latitude,
+          longitude = excluded.longitude,
           status_key = excluded.status_key,
           urgency_key = excluded.urgency_key,
           incident_id = excluded.incident_id,
           images_json = excluded.images_json,
+          state_id = excluded.state_id,
+          district_id = excluded.district_id,
+          sub_district_id = excluded.sub_district_id,
+          block_id = excluded.block_id,
+          locality_id = excluded.locality_id,
+          pin_code = excluded.pin_code,
+          location_source_key = excluded.location_source_key,
+          location_accuracy_meters = excluded.location_accuracy_meters,
+          address = excluded.address,
+          landmark = excluded.landmark,
+          geographic_confidence = excluded.geographic_confidence,
+          evidence_confidence = excluded.evidence_confidence,
+          data_integrity_status = excluded.data_integrity_status,
           updated_at = excluded.updated_at
       `)
       .run(
@@ -2593,6 +2647,68 @@ export class ScipDatabase {
          WHERE id = 'SRC-ANDROID'`
       )
       .run(now, syncedCount);
+  }
+
+  public createVerificationChallenge(record: OtpChallengeRecord): void {
+    this.db
+      .prepare(
+        `INSERT INTO verification_challenges (
+           id, user_id, channel, target_masked, code_hash, attempts, max_attempts,
+           expires_at, resend_available_at, consumed_at, created_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        record.id,
+        record.userId,
+        record.channel,
+        record.targetMasked,
+        record.codeHash,
+        record.attempts,
+        record.maxAttempts,
+        record.expiresAt,
+        record.resendAvailableAt,
+        record.consumedAt,
+        record.createdAt
+      );
+  }
+
+  public getLatestVerificationChallenge(userId: string, channel: OtpChannel): OtpChallengeRecord | null {
+    const row = this.db
+      .prepare(
+        `SELECT * FROM verification_challenges
+         WHERE user_id = ? AND channel = ?
+         ORDER BY created_at DESC LIMIT 1`
+      )
+      .get(userId, channel) as Record<string, unknown> | undefined;
+    if (!row) return null;
+    return {
+      id: String(row.id),
+      userId: String(row.user_id),
+      channel: row.channel === 'sms' ? 'sms' : 'email',
+      targetMasked: String(row.target_masked),
+      codeHash: String(row.code_hash),
+      attempts: Number(row.attempts),
+      maxAttempts: Number(row.max_attempts),
+      expiresAt: String(row.expires_at),
+      resendAvailableAt: String(row.resend_available_at),
+      consumedAt: row.consumed_at ? String(row.consumed_at) : null,
+      createdAt: String(row.created_at),
+    };
+  }
+
+  public incrementVerificationAttempt(id: string): number {
+    this.db.prepare('UPDATE verification_challenges SET attempts = attempts + 1 WHERE id = ?').run(id);
+    const row = this.db.prepare('SELECT attempts FROM verification_challenges WHERE id = ?').get(id) as
+      | { attempts: number }
+      | undefined;
+    return row?.attempts ?? 1;
+  }
+
+  public consumeVerificationChallenge(id: string, consumedAt: string): boolean {
+    const info = this.db
+      .prepare('UPDATE verification_challenges SET consumed_at = ? WHERE id = ? AND consumed_at IS NULL')
+      .run(consumedAt, id);
+    return info.changes > 0;
   }
 
   public close(): void {

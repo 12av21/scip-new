@@ -70,4 +70,5 @@ dependencies {
     implementation(libs.androidx.room.ktx)
     ksp(libs.androidx.room.compiler)
     implementation(libs.coil.compose)
+    testImplementation("junit:junit:4.13.2")
 }

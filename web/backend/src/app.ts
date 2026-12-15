@@ -20,6 +20,9 @@ import { createCitizenAndReportRoutes } from './routes/citizenAndReportRoutes.js
 import { createOperationsRoutes } from './routes/operationsRoutes.js';
 import { createPublicRoutes } from './routes/publicRoutes.js';
 import { createAuthMiddleware, createRateLimiter } from './security/auth.js';
+import { OtpVerificationService, type OtpTransport } from './security/otpVerification.js';
+import { canActorAccessMedia, ScipMediaStorage } from './storage/mediaStorage.js';
+import { FilenameParamSchema, maskEmail } from './validation/schemas.js';
 
 export interface CreateAppOptions {
   dbPath?: string;
@@ -31,6 +34,8 @@ export interface CreateAppOptions {
   enforceHttps?: boolean;
   strictConfig?: boolean;
   logLevel?: 'silent' | 'error' | 'info';
+  otpTransport?: OtpTransport;
+  mediaStorage?: ScipMediaStorage;
 }
 
 function isLoopbackHost(hostHeader: string | undefined): boolean {
@@ -117,8 +122,19 @@ export async function createScipApp(options: CreateAppOptions = {}) {
 
   const { requireAuth, requireRole } = createAuthMiddleware(db);
   const authRateLimiter = createRateLimiter(60_000, 30);
+  const otpRateLimiter = createRateLimiter(60_000, 12);
   const submitRateLimiter = createRateLimiter(60_000, 20);
   const assistantRateLimiter = createRateLimiter(60_000, 180);
+
+  const uploadDir = path.resolve(options.uploadDir || runtimeConfig.uploadDir);
+  const mediaStorage =
+    options.mediaStorage ??
+    new ScipMediaStorage({
+      backend: options.uploadDir ? 'local' : runtimeConfig.storageBackend,
+      uploadDir,
+      r2Config: options.uploadDir ? null : runtimeConfig.r2Config,
+    });
+  const otpService = new OtpVerificationService(db, options.otpTransport);
 
   const app = express();
   app.set('trust proxy', 1);
@@ -195,18 +211,54 @@ export async function createScipApp(options: CreateAppOptions = {}) {
 
   app.use(express.json({ limit: '1mb' }));
 
-  const uploadDir = path.resolve(options.uploadDir || runtimeConfig.uploadDir);
-  fs.mkdirSync(uploadDir, { recursive: true });
-  app.use(
-    '/uploads',
-    express.static(uploadDir, {
-      setHeaders: (res) => {
-        res.setHeader('X-Content-Type-Options', 'nosniff');
-        res.setHeader('Content-Disposition', 'inline');
-        res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
-      },
-    })
-  );
+  // Authenticated, scope-checked evidence retrieval (local disk or Cloudflare R2)
+  app.get('/uploads/:filename', requireAuth, async (req, res, next) => {
+    try {
+      const parsedParam = FilenameParamSchema.safeParse(req.params);
+      if (!parsedParam.success) {
+        res.status(400).json({ error: 'Invalid upload filename.' });
+        return;
+      }
+      const { filename } = parsedParam.data;
+      const meta = mediaStorage.getMetadata(filename);
+      const loaded = await mediaStorage.readImage(filename);
+      if (!loaded) {
+        res.status(404).json({ error: 'Evidence file not found.' });
+        return;
+      }
+      const authReq = req as import('./security/auth.js').AuthenticatedRequest;
+      const actor = authReq.user!;
+      const allowed = await canActorAccessMedia({
+        db,
+        ai,
+        actor,
+        filename,
+        uploaderId: loaded.ownerId ?? meta?.ownerId ?? null,
+      });
+      if (!allowed) {
+        await db.insertAuditLog({
+          id: `AUD-${Date.now()}-${crypto.randomInt(100, 999)}`,
+          action: 'RBAC_ACCESS_DENIED',
+          module: 'media',
+          recordId: filename,
+          userId: actor.id,
+          userEmail: maskEmail(actor.email),
+          userRole: actor.role,
+          details: `Denied access to evidence file ${filename} outside actor scope (${actor.role})`,
+          timestamp: new Date().toISOString(),
+        });
+        res.status(403).json({ error: 'You are not authorized to view this evidence file.' });
+        return;
+      }
+      res.setHeader('Content-Type', loaded.contentType);
+      res.setHeader('Content-Disposition', 'inline');
+      res.setHeader('Cache-Control', 'private, max-age=300');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.send(loaded.buffer);
+    } catch (err) {
+      next(err);
+    }
+  });
 
   // CORS for API routes: allow configured origins plus same-origin requests
   // (the compiled frontend is served by this same backend).
@@ -233,7 +285,7 @@ export async function createScipApp(options: CreateAppOptions = {}) {
       res.setHeader('Vary', 'Origin');
     }
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, PUT, DELETE, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, Idempotency-Key');
 
     if (req.method === 'OPTIONS') {
       res.status(204).end();
@@ -242,11 +294,14 @@ export async function createScipApp(options: CreateAppOptions = {}) {
     next();
   });
 
-  app.use('/api/v1/auth', authRateLimiter, createAuthRoutes(db, requireAuth));
-  app.use('/api/v1', createPublicRoutes(db, ai, { uploadDir, enforceHttps, nodeEnv: runtimeConfig.nodeEnv }));
+  app.use('/api/v1/auth', authRateLimiter, createAuthRoutes(db, requireAuth, { otpService, otpRateLimiter }));
   app.use(
     '/api/v1',
-    createCitizenAndReportRoutes({ db, ai, uploadDir, requireAuth, submitRateLimiter })
+    createPublicRoutes(db, ai, { uploadDir, mediaStorage, enforceHttps, nodeEnv: runtimeConfig.nodeEnv })
+  );
+  app.use(
+    '/api/v1',
+    createCitizenAndReportRoutes({ db, ai, uploadDir, mediaStorage, requireAuth, submitRateLimiter })
   );
   app.use('/api/v1/operations', requireAuth, createOperationsRoutes({ db, ai, requireRole }));
   app.use('/api/v1/assistant', requireAuth, assistantRateLimiter, createAssistantRoutes({ db, ai, requireRole }));

@@ -87,8 +87,8 @@ describe('SCIP Phase 7.8 — Complete PostgreSQL Runtime Integration Suite', () 
       const health = await store.ping();
       assert.equal(health.ok, true);
       assert.equal(health.engine, 'postgres');
-      assert.equal(health.schemaVersion, 5);
-      assert.equal(health.presentTablesCount, 30);
+      assert.equal(health.schemaVersion, 6);
+      assert.equal(health.presentTablesCount, 31);
       assert.deepEqual(health.missingTables, []);
 
       const counts = await store.getTableCounts();
@@ -157,10 +157,10 @@ describe('SCIP Phase 7.8 — Complete PostgreSQL Runtime Integration Suite', () 
       await pool.query("INSERT INTO custom_external_notes (id, note) VALUES (1, 'preserve me')");
 
       const first = await runPostgresMigrations(pool);
-      assert.deepEqual(first.appliedVersions, [1, 2, 3, 4, 5]);
-      assert.deepEqual(first.newlyAppliedVersions, [1, 2, 3, 4, 5]);
-      assert.equal(first.currentVersion, 5);
-      assert.equal(first.presentTables.length, 30);
+      assert.deepEqual(first.appliedVersions, [1, 2, 3, 4, 5, 6]);
+      assert.deepEqual(first.newlyAppliedVersions, [1, 2, 3, 4, 5, 6]);
+      assert.equal(first.currentVersion, 6);
+      assert.equal(first.presentTables.length, 31);
       assert.equal(first.missingTables.length, 0);
 
       const migRows = await pool.query<{ version: number; name: string; applied_at: string }>(
@@ -168,7 +168,7 @@ describe('SCIP Phase 7.8 — Complete PostgreSQL Runtime Integration Suite', () 
       );
       assert.deepEqual(
         migRows.rows.map((r) => Number(r.version)),
-        [1, 2, 3, 4, 5]
+        [1, 2, 3, 4, 5, 6]
       );
       assert.ok(migRows.rows.every((r) => Boolean(r.applied_at)));
 
@@ -253,7 +253,7 @@ describe('SCIP Phase 7.8 — Complete PostgreSQL Runtime Integration Suite', () 
       const health = await jsonFetch(`${baseUrl}/health`);
       assert.equal(health.status, 200);
       assert.equal(health.body.storage, 'neon-postgres');
-      assert.equal(health.body.schemaVersion, 5);
+      assert.equal(health.body.schemaVersion, 6);
       assert.equal(health.body.reportsCount, 14);
       assert.equal(health.body.incidentsCount, 3);
 
@@ -261,7 +261,7 @@ describe('SCIP Phase 7.8 — Complete PostgreSQL Runtime Integration Suite', () 
       assert.equal(ready.status, 200);
       assert.equal(ready.body.ready, true);
       assert.equal(ready.body.checks.engine, 'postgres');
-      assert.equal(ready.body.checks.presentTablesCount, 30);
+      assert.equal(ready.body.checks.presentTablesCount, 31);
 
       // Admin has NO hardcoded password before bootstrap-admin
       assert.equal(await store.hasAnyAdminWithPassword(), false);

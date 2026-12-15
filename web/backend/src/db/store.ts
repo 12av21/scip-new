@@ -27,6 +27,7 @@ import type {
   SyncCheckpoint,
   UserWithAuth,
 } from './database.js';
+import type { OtpChannel, OtpChallengeRecord } from '../security/otpVerification.js';
 
 export type { DeletedRecord, DepartmentPerformanceFilters, SyncCheckpoint, UserWithAuth };
 
@@ -244,4 +245,10 @@ export interface ScipStore {
   ): Promise<void>;
   getSyncCheckpoint(deviceId: string): Promise<SyncCheckpoint | null>;
   recordAndroidSyncActivity(syncedCount: number, now: string): Promise<void>;
+
+  // Verification challenges (OTP)
+  createVerificationChallenge(record: OtpChallengeRecord): Promise<void>;
+  getLatestVerificationChallenge(userId: string, channel: OtpChannel): Promise<OtpChallengeRecord | null>;
+  incrementVerificationAttempt(id: string): Promise<number>;
+  consumeVerificationChallenge(id: string, consumedAt: string): Promise<boolean>;
 }

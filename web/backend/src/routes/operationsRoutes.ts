@@ -13,50 +13,26 @@ import {
   type ReportStatus,
   type UserRole,
 } from '../models/types.js';
-import { asyncHandler, type AuthenticatedRequest, escapeCsvCell, isSafeUploadUrl } from '../security/auth.js';
-
-const ReviewIncidentSchema = z.object({
-  status: z.enum(['under_review', 'confirmed', 'in_progress', 'resolved', 'closed', 'dismissed']),
-  notes: z.string().trim().min(2).max(1000),
-  assignedDepartmentId: z.string().nullable().optional(),
-  assignedOfficerId: z.string().nullable().optional(),
-});
-
-const CreateInspectionSchema = z.object({
-  incidentId: z.string().trim().min(3),
-  verifiedStatus: z.enum(['verified_match', 'partial', 'disputed']),
-  observations: z.string().trim().min(8).max(2000),
-  recommendedAction: z.string().trim().min(5).max(1000),
-  checklist: z.object({
-    physicalVerification: z.boolean(),
-    safetyHazardAssessed: z.boolean(),
-    structuralDamageChecked: z.boolean(),
-    utilityImpactVerified: z.boolean(),
-  }),
-  evidencePhotos: z
-    .array(z.string().trim().max(240).refine(isSafeUploadUrl, 'Photo URL must reference a validated /uploads/ file.'))
-    .max(4)
-    .default([]),
-});
-
-const VerifyInspectionSchema = z.object({
-  remarks: z.string().trim().min(2).max(1000),
-});
-
-const AgentQuerySchema = z.object({
-  query: z.string().trim().min(2).max(500),
-});
+import { asyncHandler, type AuthenticatedRequest, escapeCsvCell } from '../security/auth.js';
+import {
+  AgentQuerySchema,
+  canTransitionIncidentStatus,
+  CreateInspectionSchema,
+  formatZodError,
+  IdParamSchema,
+  IncidentsQuerySchema,
+  maskEmail,
+  REPORT_CATEGORY_VALUES,
+  ReviewIncidentSchema,
+  VerifyInspectionSchema,
+} from '../validation/schemas.js';
 
 const OPS_ROLES: UserRole[] = ['officer', 'dept_officer', 'analyst', 'authority', 'admin'];
 const REVIEW_ROLES: UserRole[] = ['officer', 'dept_officer', 'authority', 'admin'];
-const CATEGORY_VALUES = REPORT_CATEGORIES.map((category) => category.displayName) as [
-  (typeof REPORT_CATEGORIES)[number]['displayName'],
-  ...(typeof REPORT_CATEGORIES)[number]['displayName'][],
-];
 
 const PerformanceQuerySchema = z.strictObject({
   departmentId: z.string().trim().min(1).max(80).optional(),
-  category: z.enum(CATEGORY_VALUES).optional(),
+  category: z.enum(REPORT_CATEGORY_VALUES).optional(),
   from: z.string().trim().optional().refine((value) => value === undefined || !Number.isNaN(Date.parse(value))),
   to: z.string().trim().optional().refine((value) => value === undefined || !Number.isNaN(Date.parse(value))),
   status: z.enum(['submitted', 'processing', 'analyzed', 'linked', 'under_review', 'assigned', 'resolved', 'closed']).optional(),
@@ -68,7 +44,7 @@ const PerformanceQuerySchema = z.strictObject({
 });
 
 const DepartmentCategoryMappingSchema = z.strictObject({
-  category: z.enum(CATEGORY_VALUES),
+  category: z.enum(REPORT_CATEGORY_VALUES),
   departmentId: z.string().trim().min(1).max(80),
   active: z.boolean().default(true),
   effectiveFrom: z.string().trim().refine((value) => !Number.isNaN(Date.parse(value))).optional(),
@@ -80,9 +56,9 @@ const DepartmentCategoryMappingSchema = z.strictObject({
 
 const CreateSlaConfigSchema = z.strictObject({
   departmentId: z.string().trim().min(1).max(80),
-  category: z.enum(CATEGORY_VALUES).nullable().default(null),
-  responseTargetHours: z.number().positive().max(8760),
-  resolutionTargetHours: z.number().positive().max(8760),
+  category: z.enum(REPORT_CATEGORY_VALUES).nullable().default(null),
+  responseTargetHours: z.number().finite().positive().max(8760),
+  resolutionTargetHours: z.number().finite().positive().max(8760),
   enabled: z.boolean().default(true),
   effectiveFrom: z.string().trim().refine((value) => !Number.isNaN(Date.parse(value))).optional(),
   effectiveTo: z.string().trim().nullable().refine((value) => value === null || !Number.isNaN(Date.parse(value))).optional(),
@@ -92,8 +68,8 @@ const CreateSlaConfigSchema = z.strictObject({
 });
 
 const PatchSlaConfigSchema = z.strictObject({
-  responseTargetHours: z.number().positive().max(8760).optional(),
-  resolutionTargetHours: z.number().positive().max(8760).optional(),
+  responseTargetHours: z.number().finite().positive().max(8760).optional(),
+  resolutionTargetHours: z.number().finite().positive().max(8760).optional(),
   enabled: z.boolean().optional(),
   effectiveFrom: z.string().trim().refine((value) => !Number.isNaN(Date.parse(value))).optional(),
   effectiveTo: z.string().trim().nullable().refine((value) => value === null || !Number.isNaN(Date.parse(value))).optional(),
@@ -117,7 +93,7 @@ export function createOperationsRoutes(params: {
     asyncHandler(async (req: AuthenticatedRequest, res) => {
       const parsed = PerformanceQuerySchema.safeParse(req.query);
       if (!parsed.success) {
-        res.status(400).json({ error: 'Invalid department performance filters.', details: parsed.error.flatten() });
+        res.status(400).json({ error: 'Invalid department performance filters.', details: formatZodError(parsed.error) });
         return;
       }
 
@@ -168,7 +144,7 @@ export function createOperationsRoutes(params: {
     asyncHandler(async (req: AuthenticatedRequest, res) => {
       const parsed = DepartmentCategoryMappingSchema.safeParse(req.body);
       if (!parsed.success) {
-        res.status(400).json({ error: 'Invalid category mapping.', details: parsed.error.flatten() });
+        res.status(400).json({ error: 'Invalid category mapping.', details: formatZodError(parsed.error) });
         return;
       }
       const departments = await db.listDepartments();
@@ -191,7 +167,7 @@ export function createOperationsRoutes(params: {
           module: 'department_performance',
           recordId: parsed.data.category,
           userId: req.user!.id,
-          userEmail: req.user!.email,
+          userEmail: maskEmail(req.user!.email),
           userRole: 'admin',
           details: `Mapped report category ${parsed.data.category} to department ${parsed.data.departmentId}`,
           timestamp: now,
@@ -215,7 +191,7 @@ export function createOperationsRoutes(params: {
     asyncHandler(async (req: AuthenticatedRequest, res) => {
       const parsed = CreateSlaConfigSchema.safeParse(req.body);
       if (!parsed.success) {
-        res.status(400).json({ error: 'Invalid SLA configuration.', details: parsed.error.flatten() });
+        res.status(400).json({ error: 'Invalid SLA configuration.', details: formatZodError(parsed.error) });
         return;
       }
       const departments = await db.listDepartments();
@@ -232,7 +208,7 @@ export function createOperationsRoutes(params: {
           module: 'department_performance',
           recordId: saved.id,
           userId: req.user!.id,
-          userEmail: req.user!.email,
+          userEmail: maskEmail(req.user!.email),
           userRole: 'admin',
           details: `Configured response/resolution targets for department ${saved.departmentId}`,
           timestamp: saved.updatedAt,
@@ -247,7 +223,12 @@ export function createOperationsRoutes(params: {
     '/sla-configs/:id',
     requireRole('admin'),
     asyncHandler(async (req: AuthenticatedRequest, res) => {
-      const current = await db.getSlaConfigById(String(req.params.id));
+      const parsedParam = IdParamSchema.safeParse(req.params);
+      if (!parsedParam.success) {
+        res.status(400).json({ error: 'Invalid SLA configuration ID.' });
+        return;
+      }
+      const current = await db.getSlaConfigById(parsedParam.data.id);
       if (!current) {
         res.status(404).json({ error: 'SLA configuration not found.' });
         return;
@@ -256,7 +237,7 @@ export function createOperationsRoutes(params: {
       if (!parsed.success || Object.keys(parsed.data ?? {}).length === 0) {
         res.status(400).json({
           error: 'Invalid SLA configuration update.',
-          details: parsed.success ? undefined : parsed.error.flatten(),
+          details: parsed.success ? undefined : formatZodError(parsed.error),
         });
         return;
       }
@@ -278,7 +259,7 @@ export function createOperationsRoutes(params: {
           module: 'department_performance',
           recordId: saved.id,
           userId: req.user!.id,
-          userEmail: req.user!.email,
+          userEmail: maskEmail(req.user!.email),
           userRole: 'admin',
           details: `Updated SLA targets for department ${saved.departmentId}`,
           timestamp: saved.updatedAt,
@@ -293,11 +274,16 @@ export function createOperationsRoutes(params: {
     '/incidents',
     requireRole(...OPS_ROLES),
     asyncHandler(async (req: AuthenticatedRequest, res) => {
+      const parsedQuery = IncidentsQuerySchema.safeParse(req.query);
+      if (!parsedQuery.success) {
+        res.status(400).json({ error: 'Invalid incident query filters.', details: formatZodError(parsedQuery.error) });
+        return;
+      }
+
       const actor = req.user!;
       let visible = ai.scopeIncidentsForActor(actor, await db.listIncidents());
 
-      const status = String(req.query.status ?? '').trim();
-      const priority = String(req.query.priority ?? '').trim();
+      const { status, priority } = parsedQuery.data;
       if (status) visible = visible.filter((i) => i.status === status);
       if (priority) visible = visible.filter((i) => i.priority === priority);
 
@@ -309,8 +295,14 @@ export function createOperationsRoutes(params: {
     '/incidents/:id',
     requireRole(...OPS_ROLES),
     asyncHandler(async (req: AuthenticatedRequest, res) => {
+      const parsedParam = IdParamSchema.safeParse(req.params);
+      if (!parsedParam.success) {
+        res.status(400).json({ error: 'Invalid incident ID format.' });
+        return;
+      }
+
       const actor = req.user!;
-      const incident = await db.getIncidentById(String(req.params.id));
+      const incident = await db.getIncidentById(parsedParam.data.id);
       if (!incident) {
         res.status(404).json({ error: 'Incident not found.' });
         return;
@@ -342,8 +334,14 @@ export function createOperationsRoutes(params: {
     '/incidents/:id/review',
     requireRole(...REVIEW_ROLES),
     asyncHandler(async (req: AuthenticatedRequest, res) => {
+      const parsedParam = IdParamSchema.safeParse(req.params);
+      if (!parsedParam.success) {
+        res.status(400).json({ error: 'Invalid incident ID format.' });
+        return;
+      }
+
       const actor = req.user!;
-      const incident = await db.getIncidentById(String(req.params.id));
+      const incident = await db.getIncidentById(parsedParam.data.id);
       if (!incident) {
         res.status(404).json({ error: 'Incident not found.' });
         return;
@@ -358,7 +356,7 @@ export function createOperationsRoutes(params: {
             module: 'security',
             recordId: incident.id,
             userId: actor.id,
-            userEmail: actor.email,
+            userEmail: maskEmail(actor.email),
             userRole: actor.role,
             details: `Denied PATCH /operations/incidents/${incident.id}/review outside dept_officer scope`,
             timestamp: new Date().toISOString(),
@@ -373,7 +371,7 @@ export function createOperationsRoutes(params: {
           module: 'security',
           recordId: incident.id,
           userId: actor.id,
-          userEmail: actor.email,
+          userEmail: maskEmail(actor.email),
           userRole: actor.role,
           details: `Denied PATCH /operations/incidents/${incident.id}/review outside officer assignment scope`,
           timestamp: new Date().toISOString(),
@@ -384,7 +382,15 @@ export function createOperationsRoutes(params: {
 
       const parsed = ReviewIncidentSchema.safeParse(req.body);
       if (!parsed.success) {
-        res.status(400).json({ error: 'Invalid review payload.', details: parsed.error.flatten() });
+        res.status(400).json({ error: 'Invalid review payload.', details: formatZodError(parsed.error) });
+        return;
+      }
+
+      const newStatus = parsed.data.status as IncidentStatus;
+      if (!canTransitionIncidentStatus(incident.status, newStatus)) {
+        res.status(409).json({
+          error: `Invalid incident status transition from '${incident.status}' to '${newStatus}'.`,
+        });
         return;
       }
 
@@ -399,7 +405,7 @@ export function createOperationsRoutes(params: {
           module: 'security',
           recordId: incident.id,
           userId: actor.id,
-          userEmail: actor.email,
+          userEmail: maskEmail(actor.email),
           userRole: actor.role,
           details: `Denied cross-department reassignment (${parsed.data.assignedDepartmentId}) by dept_officer`,
           timestamp: new Date().toISOString(),
@@ -427,7 +433,6 @@ export function createOperationsRoutes(params: {
       }
 
       const now = new Date().toISOString();
-      const newStatus = parsed.data.status as IncidentStatus;
       const updated: Incident = {
         ...incident,
         status: newStatus,
@@ -577,7 +582,7 @@ export function createOperationsRoutes(params: {
           module: 'incidents',
           recordId: incident.id,
           userId: actor.id,
-          userEmail: actor.email,
+          userEmail: maskEmail(actor.email),
           userRole: actor.role,
           details: `${actor.name} updated ${incident.id} -> ${newStatus}. ${parsed.data.notes.slice(0, 100)}`,
           timestamp: now,
@@ -614,7 +619,7 @@ export function createOperationsRoutes(params: {
       const actor = req.user!;
       const parsed = CreateInspectionSchema.safeParse(req.body);
       if (!parsed.success) {
-        res.status(400).json({ error: 'Invalid field inspection payload.', details: parsed.error.flatten() });
+        res.status(400).json({ error: 'Invalid field inspection payload.', details: formatZodError(parsed.error) });
         return;
       }
 
@@ -631,7 +636,7 @@ export function createOperationsRoutes(params: {
           module: 'security',
           recordId: inc.id,
           userId: actor.id,
-          userEmail: actor.email,
+          userEmail: maskEmail(actor.email),
           userRole: actor.role,
           details: `Denied POST /operations/inspections for out-of-scope incident ${inc.id}`,
           timestamp: new Date().toISOString(),
@@ -683,7 +688,7 @@ export function createOperationsRoutes(params: {
           module: 'incidents',
           recordId: record.incidentId,
           userId: actor.id,
-          userEmail: actor.email,
+          userEmail: maskEmail(actor.email),
           userRole: actor.role,
           details: `Field inspection ${record.id} (${record.verifiedStatus}) logged for ${record.incidentId}`,
           timestamp: now,
@@ -698,15 +703,21 @@ export function createOperationsRoutes(params: {
     '/inspections/:id/verify',
     requireRole('dept_officer', 'authority', 'admin'),
     asyncHandler(async (req: AuthenticatedRequest, res) => {
+      const parsedParam = IdParamSchema.safeParse(req.params);
+      if (!parsedParam.success) {
+        res.status(400).json({ error: 'Invalid inspection ID format.' });
+        return;
+      }
+
       const actor = req.user!;
       const parsed = VerifyInspectionSchema.safeParse(req.body);
       if (!parsed.success) {
-        res.status(400).json({ error: 'Verification remarks are required.' });
+        res.status(400).json({ error: 'Verification remarks are required.', details: formatZodError(parsed.error) });
         return;
       }
 
       const inspections = await db.listInspections();
-      const target = inspections.find((i) => i.id === String(req.params.id));
+      const target = inspections.find((i) => i.id === parsedParam.data.id);
       if (!target) {
         res.status(404).json({ error: 'Inspection docket not found.' });
         return;
@@ -723,7 +734,7 @@ export function createOperationsRoutes(params: {
           module: 'security',
           recordId: target.id,
           userId: actor.id,
-          userEmail: actor.email,
+          userEmail: maskEmail(actor.email),
           userRole: actor.role,
           details: `Denied PATCH /operations/inspections/${target.id}/verify outside department scope (${target.incidentId})`,
           timestamp: new Date().toISOString(),
@@ -765,7 +776,7 @@ export function createOperationsRoutes(params: {
           module: 'incidents',
           recordId: updated.incidentId,
           userId: actor.id,
-          userEmail: actor.email,
+          userEmail: maskEmail(actor.email),
           userRole: actor.role,
           details: `Verified inspection ${updated.id} by ${actor.name}`,
           timestamp: now,
@@ -857,7 +868,7 @@ export function createOperationsRoutes(params: {
         module: 'analytics',
         recordId: null,
         userId: req.user!.id,
-        userEmail: req.user!.email,
+        userEmail: maskEmail(req.user!.email),
         userRole: req.user!.role,
         details: `Exported ${reports.length} scoped records to CSV`,
         timestamp: new Date().toISOString(),
@@ -887,7 +898,10 @@ export function createOperationsRoutes(params: {
     asyncHandler(async (req: AuthenticatedRequest, res) => {
       const parsed = AgentQuerySchema.safeParse(req.body);
       if (!parsed.success) {
-        res.status(400).json({ error: 'Please provide a non-empty analytical query (2-500 chars).' });
+        res.status(400).json({
+          error: 'Please provide a non-empty analytical query (2-500 chars).',
+          details: formatZodError(parsed.error),
+        });
         return;
       }
 
@@ -905,7 +919,7 @@ export function createOperationsRoutes(params: {
         module: 'intelligence',
         recordId: briefing.id,
         userId: req.user!.id,
-        userEmail: req.user!.email,
+        userEmail: maskEmail(req.user!.email),
         userRole: req.user!.role,
         details: `Permission-checked Decision Agent queried: "${parsed.data.query.slice(0, 80)}"`,
         timestamp: new Date().toISOString(),

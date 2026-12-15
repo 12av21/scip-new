@@ -167,7 +167,7 @@ describe('SCIP Phase 10 — Sync, Database, Security & AI Verification Suite', (
     const schema = await api('/sync/schema-version');
     assert.equal(schema.status, 200);
     assert.equal(schema.data.contractVersion, 'v1.0.0');
-    assert.equal(schema.data.serverSchemaVersion, 5);
+    assert.equal(schema.data.serverSchemaVersion, 6);
     assert.ok(schema.data.capabilities.includes('idempotency_keys'));
     assert.ok(schema.data.capabilities.includes('withdrawal_tombstones'));
 
@@ -352,7 +352,7 @@ describe('SCIP Phase 10 — Sync, Database, Security & AI Verification Suite', (
   it('database: WAL mode, FK integrity, indexes, transaction rollback, audit immutability, backup/restore & PG export', async () => {
     const journal = appDb.sqlite.db.prepare('PRAGMA journal_mode').get() as { journal_mode: string };
     assert.equal(journal.journal_mode.toLowerCase(), 'wal');
-    assert.equal(await appDb.getSchemaVersion(), 5);
+    assert.equal(await appDb.getSchemaVersion(), 6);
     assert.deepEqual(appDb.sqlite.getForeignKeyViolations(), []);
 
     // Verify indexes exist

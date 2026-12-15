@@ -408,3 +408,20 @@ export interface OfficerAssistantSummary {
   officerDecision: unknown;
   incident: Record<string, unknown> | null;
 }
+
+export interface OtpProviderChannelStatus {
+  configured: boolean;
+  provider: string;
+}
+
+export interface VerificationStatusPayload {
+  emailVerified: boolean;
+  phoneVerified: boolean;
+  email: string;
+  phone: string | null;
+  providers: {
+    email: OtpProviderChannelStatus;
+    sms: OtpProviderChannelStatus;
+  };
+}
+

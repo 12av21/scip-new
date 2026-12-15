@@ -1,5 +1,6 @@
-import React from 'react';
-import { AlertCircle, CheckCircle2, Clock, Inbox } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { AlertCircle, CheckCircle2, Clock, ImageOff, Inbox } from 'lucide-react';
+import { fetchAuthenticatedMediaBlobUrl, resolveMediaUrl } from '../lib/api';
 import type { IncidentPriority, IncidentStatus, ReportStatus, UrgencyLevel } from '../types';
 
 export function UrgencyBadge({ urgency }: { urgency: UrgencyLevel }) {
@@ -90,7 +91,10 @@ export function FiveStageTimeline({ status }: { status: ReportStatus }) {
 
 export function ErrorAlert({ message, onRetry }: { message: string; onRetry?: () => void }) {
   return (
-    <div className="flex items-start justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+    <div
+      role="alert"
+      className="flex items-start justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
+    >
       <div className="flex items-start gap-2">
         <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
         <span>{message}</span>
@@ -106,6 +110,86 @@ export function ErrorAlert({ message, onRetry }: { message: string; onRetry?: ()
       )}
     </div>
   );
+}
+
+export function SuccessAlert({ message }: { message: string }) {
+  return (
+    <div
+      role="status"
+      className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs text-emerald-800"
+    >
+      <CheckCircle2 className="w-4 h-4 shrink-0" />
+      <span>{message}</span>
+    </div>
+  );
+}
+
+export function FieldError({ id, message }: { id?: string; message?: string | null }) {
+  if (!message) return null;
+  return (
+    <p id={id} role="alert" className="mt-1 text-xs text-red-700">
+      {message}
+    </p>
+  );
+}
+
+export function AuthenticatedImage({
+  src,
+  alt,
+  className,
+}: {
+  src: string;
+  alt: string;
+  className?: string;
+}) {
+  const [objectUrl, setObjectUrl] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    let createdUrl: string | null = null;
+    setFailed(false);
+
+    if (!src.startsWith('/uploads/')) {
+      setObjectUrl(resolveMediaUrl(src));
+      return () => {};
+    }
+
+    fetchAuthenticatedMediaBlobUrl(src)
+      .then((blobUrl) => {
+        if (cancelled) {
+          URL.revokeObjectURL(blobUrl);
+          return;
+        }
+        createdUrl = blobUrl;
+        setObjectUrl(blobUrl);
+      })
+      .catch(() => {
+        if (!cancelled) setFailed(true);
+      });
+
+    return () => {
+      cancelled = true;
+      if (createdUrl) {
+        URL.revokeObjectURL(createdUrl);
+      }
+    };
+  }, [src]);
+
+  if (failed) {
+    return (
+      <div className={`flex flex-col items-center justify-center bg-slate-100 text-slate-400 p-2 ${className ?? ''}`}>
+        <ImageOff className="w-5 h-5" />
+        <span className="text-[10px] mt-1">Evidence locked</span>
+      </div>
+    );
+  }
+
+  if (!objectUrl) {
+    return <div className={`animate-pulse bg-slate-100 ${className ?? ''}`} aria-label={alt} />;
+  }
+
+  return <img src={objectUrl} alt={alt} className={className} />;
 }
 
 export function EmptyState({

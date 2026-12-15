@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { Cpu, MapPin, Send, ShieldCheck } from 'lucide-react';
 import { ApiError, apiRequest } from '../lib/api';
+import { validatePromptQuery } from '../lib/validation';
 import type { AgentBriefing, Report } from '../types';
-import { EmptyState, ErrorAlert } from '../components/UiPrimitives';
+import { EmptyState, ErrorAlert, FieldError } from '../components/UiPrimitives';
 import { HotspotsSection } from '../components/HotspotDashboard';
 
 // Mirrors the backend SpatioTemporalCluster contract
@@ -244,21 +245,27 @@ const SAMPLE_PROMPTS = [
 
 export function DecisionSupportPage() {
   const [query, setQuery] = useState(SAMPLE_PROMPTS[0]);
+  const [queryError, setQueryError] = useState<string | null>(null);
   const [briefing, setBriefing] = useState<AgentBriefing | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const runQuery = async (text: string) => {
+    if (loading) return;
+    const msg = validatePromptQuery(text, 2, 500);
+    setQueryError(msg);
+    if (msg) return;
+
     setLoading(true);
     setError(null);
     try {
       const data = await apiRequest<{ briefing: AgentBriefing }>('/operations/agent/query', {
         method: 'POST',
-        body: JSON.stringify({ query: text }),
+        body: JSON.stringify({ query: text.trim() }),
       });
       setBriefing(data.briefing);
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : 'Unable to generate decision support briefing.');
+      setError(e instanceof Error ? e.message : 'Unable to generate decision support briefing.');
     } finally {
       setLoading(false);
     }
@@ -278,11 +285,13 @@ export function DecisionSupportPage() {
           <button
             key={p}
             type="button"
+            disabled={loading}
             onClick={() => {
               setQuery(p);
+              setQueryError(null);
               void runQuery(p);
             }}
-            className="rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-700 hover:bg-slate-50"
+            className="rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-700 hover:bg-slate-50 disabled:opacity-50"
           >
             {p}
           </button>
@@ -290,30 +299,34 @@ export function DecisionSupportPage() {
       </div>
 
       <form
+        noValidate
         onSubmit={(e) => {
           e.preventDefault();
           void runQuery(query);
         }}
-        className="flex flex-col sm:flex-row gap-2"
+        className="space-y-1"
       >
-        <input
-          type="text"
-          required
-          minLength={2}
-          maxLength={500}
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="Ask an operational intelligence question..."
-          className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
-        />
-        <button
-          type="submit"
-          disabled={loading}
-          className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#0F2537] px-4 py-2 text-sm font-medium text-white hover:bg-[#193A56] disabled:opacity-50"
-        >
-          <Send className="w-3.5 h-3.5" />
-          {loading ? 'Analyzing…' : 'Run Briefing'}
-        </button>
+        <div className="flex flex-col sm:flex-row gap-2">
+          <input
+            type="text"
+            aria-label="Decision agent query"
+            aria-invalid={Boolean(queryError)}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onBlur={() => setQueryError(validatePromptQuery(query, 2, 500))}
+            placeholder="Ask an operational intelligence question..."
+            className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+          />
+          <button
+            type="submit"
+            disabled={loading}
+            className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#0F2537] px-4 py-2 text-sm font-medium text-white hover:bg-[#193A56] disabled:opacity-50"
+          >
+            <Send className="w-3.5 h-3.5" />
+            {loading ? 'Analyzing…' : 'Run Briefing'}
+          </button>
+        </div>
+        <FieldError message={queryError} />
       </form>
 
       {error && <ErrorAlert message={error} />}

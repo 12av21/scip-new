@@ -25,7 +25,8 @@ import type {
   OfficerAssistantSummary,
   Report,
 } from '../types';
-import { EmptyState, ErrorAlert } from '../components/UiPrimitives';
+import { EmptyState, ErrorAlert, FieldError } from '../components/UiPrimitives';
+import { validatePromptQuery, validateRequiredText } from '../lib/validation';
 
 const STAFF = ['officer', 'dept_officer', 'analyst', 'authority', 'admin'];
 
@@ -108,6 +109,9 @@ export function AssistantPage() {
   const [drafts, setDrafts] = useState<CitizenResponseDraft[]>([]);
   const [draftText, setDraftContent] = useState('');
   const [reviewNotes, setReviewNotes] = useState('');
+  const [chatFieldError, setChatFieldError] = useState<string | null>(null);
+  const [draftFieldError, setDraftFieldError] = useState<string | null>(null);
+  const [reviewNotesError, setReviewNotesError] = useState<string | null>(null);
   const [draftBusy, setDraftBusy] = useState(false);
   const [officialResponses, setOfficialResponses] = useState<OfficialResponse[]>([]);
 
@@ -191,8 +195,12 @@ export function AssistantPage() {
 
   const send = async (e?: FormEvent) => {
     e?.preventDefault();
+    if (sending) return;
     const text = draft.trim();
-    if (!text || sending) return;
+    const validationMsg = validatePromptQuery(text, 2, 1000);
+    setChatFieldError(validationMsg);
+    if (validationMsg) return;
+
     setError(null);
     setSending(true);
     try {
@@ -206,6 +214,7 @@ export function AssistantPage() {
       const result = await sendMessage(convId, text, selectedReportId || undefined);
       setMessages((prev) => [...prev, result.userMessage, result.assistantMessage]);
       setDraftText('');
+      setChatFieldError(null);
       const qs = result.answer.suggestedQuestions;
       if (qs.length > 0) setSuggested(qs);
       void loadConversations(false);
@@ -426,23 +435,29 @@ export function AssistantPage() {
             </div>
           )}
 
-          <form onSubmit={(e) => void send(e)} className="border-t border-slate-200 p-3 flex gap-2">
-            <input
-              aria-label="Ask the SCIP Assistant"
-              value={draft}
-              onChange={(e) => setDraftText(e.target.value)}
-              placeholder="Ask about a report, priority, department, hotspot…"
-              maxLength={1000}
-              className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm min-w-0"
-            />
-            <button
-              type="submit"
-              disabled={sending || !draft.trim()}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F766E] px-3.5 py-2 text-sm font-medium text-white hover:bg-[#0D655E] disabled:opacity-50 shrink-0"
-            >
-              <Send className="w-4 h-4" />
-              <span className="hidden sm:inline">{sending ? 'Asking…' : 'Ask'}</span>
-            </button>
+          <form noValidate onSubmit={(e) => void send(e)} className="border-t border-slate-200 p-3 space-y-1">
+            <div className="flex gap-2">
+              <input
+                aria-label="Ask the SCIP Assistant"
+                aria-invalid={Boolean(chatFieldError)}
+                value={draft}
+                onChange={(e) => setDraftText(e.target.value)}
+                onBlur={() => {
+                  if (draft.trim()) setChatFieldError(validatePromptQuery(draft, 2, 1000));
+                }}
+                placeholder="Ask about a report, priority, department, hotspot…"
+                className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm min-w-0"
+              />
+              <button
+                type="submit"
+                disabled={sending}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F766E] px-3.5 py-2 text-sm font-medium text-white hover:bg-[#0D655E] disabled:opacity-50 shrink-0"
+              >
+                <Send className="w-4 h-4" />
+                <span className="hidden sm:inline">{sending ? 'Asking…' : 'Ask'}</span>
+              </button>
+            </div>
+            <FieldError message={chatFieldError} />
           </form>
         </section>
       </div>
@@ -533,15 +548,20 @@ export function AssistantPage() {
             <textarea
               aria-label="Citizen response draft"
               data-testid="draft-textarea"
+              aria-invalid={Boolean(draftFieldError)}
               value={responseDraft ? responseDraft.content : draftText}
               onChange={(e) => {
                 if (responseDraft) setResponseDraft({ ...responseDraft, content: e.target.value });
                 else setDraftContent(e.target.value);
               }}
+              onBlur={() => {
+                const val = responseDraft ? responseDraft.content : draftText;
+                if (val.trim()) setDraftFieldError(validateRequiredText(val, 'Response draft', 10, 3000));
+              }}
               rows={5}
-              maxLength={3000}
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
             />
+            <FieldError message={draftFieldError} />
             {responseDraft && (
               <div className="text-xs text-slate-600">
                 Draft {responseDraft.id} · status <strong>{responseDraft.status}</strong>
@@ -549,14 +569,17 @@ export function AssistantPage() {
                 {responseDraft.reviewNotes ? ` · Reviewer note: ${responseDraft.reviewNotes}` : ''}
               </div>
             )}
-            <input
-              aria-label="Review notes"
-              value={reviewNotes}
-              onChange={(e) => setReviewNotes(e.target.value)}
-              placeholder="Review notes for approve / reject"
-              maxLength={1000}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
-            />
+            <div>
+              <input
+                aria-label="Review notes"
+                aria-invalid={Boolean(reviewNotesError)}
+                value={reviewNotes}
+                onChange={(e) => setReviewNotes(e.target.value)}
+                placeholder="Review notes for approve / reject (min 5 chars when rejecting)"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+              />
+              <FieldError message={reviewNotesError} />
+            </div>
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"
@@ -566,6 +589,7 @@ export function AssistantPage() {
                     const edited = summary && draftText !== summary.draftCitizenResponse ? draftText : undefined;
                     const created = await createResponseDraft(selectedReportId, edited || (summary ? undefined : draftText || undefined));
                     setResponseDraft(created);
+                    setDraftFieldError(null);
                   })
                 }
                 className="rounded-md bg-[#0F2537] px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50"
@@ -575,7 +599,13 @@ export function AssistantPage() {
               <button
                 type="button"
                 disabled={draftBusy || !responseDraft || responseDraft.status !== 'draft'}
-                onClick={() => responseDraft && void runDraftAction(async () => setResponseDraft(await editResponseDraft(responseDraft.id, responseDraft.content)))}
+                onClick={() => {
+                  if (!responseDraft) return;
+                  const err = validateRequiredText(responseDraft.content, 'Response draft', 10, 3000);
+                  setDraftFieldError(err);
+                  if (err) return;
+                  void runDraftAction(async () => setResponseDraft(await editResponseDraft(responseDraft.id, responseDraft.content.trim())));
+                }}
                 className="rounded-md border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 disabled:opacity-50"
               >
                 Save edits
@@ -594,8 +624,9 @@ export function AssistantPage() {
                 onClick={() =>
                   responseDraft &&
                   void runDraftAction(async () => {
-                    const res = await approveResponseDraft(responseDraft.id, reviewNotes || undefined);
+                    const res = await approveResponseDraft(responseDraft.id, reviewNotes.trim() || undefined);
                     setResponseDraft(res.draft);
+                    setReviewNotesError(null);
                     const o = await listOfficialResponses(selectedReportId);
                     setOfficialResponses(o);
                   })
@@ -607,7 +638,14 @@ export function AssistantPage() {
               <button
                 type="button"
                 disabled={draftBusy || !responseDraft || !['draft', 'submitted_for_approval'].includes(responseDraft.status)}
-                onClick={() => responseDraft && void runDraftAction(async () => setResponseDraft(await rejectResponseDraft(responseDraft.id, reviewNotes || 'Needs revision before approval.')))}
+                onClick={() => {
+                  if (!responseDraft) return;
+                  const notesToSend = reviewNotes.trim() || 'Needs revision before approval.';
+                  const err = validateRequiredText(notesToSend, 'Review notes', 5, 1000);
+                  setReviewNotesError(err);
+                  if (err) return;
+                  void runDraftAction(async () => setResponseDraft(await rejectResponseDraft(responseDraft.id, notesToSend)));
+                }}
                 className="rounded-md border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-medium text-red-700 disabled:opacity-50"
               >
                 Reject draft

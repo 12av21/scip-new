@@ -27,7 +27,7 @@ describe('department performance intelligence', () => {
   });
 
   it('migrates category mappings and legacy attributions idempotently without synthetic lifecycle events', async () => {
-    assert.equal(await db.getSchemaVersion(), 5);
+    assert.equal(await db.getSchemaVersion(), 6);
     assert.equal((await db.listDepartmentCategoryMappings()).length, 8);
 
     const reports = await db.listReports();

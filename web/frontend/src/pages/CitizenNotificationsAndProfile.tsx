@@ -1,10 +1,22 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCheck } from 'lucide-react';
-import { apiRequest } from '../lib/api';
+import { CheckCheck, ShieldAlert, ShieldCheck } from 'lucide-react';
+import {
+  apiRequest,
+  confirmVerificationOtp,
+  extractFieldErrors,
+  getVerificationStatus,
+  requestVerificationOtp,
+} from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { ROLE_LABELS, useLanguage } from '../context/LanguageContext';
-import type { NotificationItem } from '../types';
-import { EmptyState, ErrorAlert } from '../components/UiPrimitives';
+import {
+  normalizeIndianMobile,
+  validateOptionalIndianMobile,
+  validateOtpCode,
+  validateRequiredText,
+} from '../lib/validation';
+import type { NotificationItem, VerificationStatusPayload } from '../types';
+import { EmptyState, ErrorAlert, FieldError, SuccessAlert } from '../components/UiPrimitives';
 
 export function CitizenNotificationsPage() {
   const [items, setItems] = useState<NotificationItem[]>([]);
@@ -88,35 +100,125 @@ export function CitizenNotificationsPage() {
 }
 
 export function CitizenProfilePage() {
-  const { user, updateProfile } = useAuth();
+  const { user, updateProfile, refreshUser } = useAuth();
   const { lang, setLang } = useLanguage();
 
   const [name, setName] = useState(user?.name || '');
   const [phone, setPhone] = useState(user?.phone || '');
   const [preferredLanguage, setPreferredLanguage] = useState<'EN' | 'HI'>(user?.preferredLanguage || lang);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const [verStatus, setVerStatus] = useState<VerificationStatusPayload | null>(null);
+  const [otpChannel, setOtpChannel] = useState<'email' | 'sms' | null>(null);
+  const [otpCode, setOtpCode] = useState('');
+  const [otpError, setOtpError] = useState<string | null>(null);
+  const [otpSuccess, setOtpSuccess] = useState<string | null>(null);
+  const [otpBusy, setOtpBusy] = useState(false);
+
+  const loadVerificationStatus = async () => {
+    try {
+      const s = await getVerificationStatus();
+      setVerStatus(s);
+    } catch {
+      // ignore gracefully if unavailable
+    }
+  };
+
+  useEffect(() => {
+    if (user) {
+      void loadVerificationStatus();
+    }
+  }, [user]);
+
   if (!user) return null;
+
+  const validateField = (field: 'name' | 'phone', value: string) => {
+    const msg =
+      field === 'name'
+        ? validateRequiredText(value, 'Full name', 2, 100)
+        : validateOptionalIndianMobile(value);
+    setFieldErrors((prev) => {
+      const next = { ...prev };
+      if (msg) next[field] = msg;
+      else delete next[field];
+      return next;
+    });
+    return msg;
+  };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (saving) return;
+    const errs: Record<string, string> = {};
+    const nameErr = validateRequiredText(name, 'Full name', 2, 100);
+    const phoneErr = validateOptionalIndianMobile(phone);
+    if (nameErr) errs.name = nameErr;
+    if (phoneErr) errs.phone = phoneErr;
+    setFieldErrors(errs);
+    if (Object.keys(errs).length > 0) return;
+
     setSaving(true);
     setError(null);
     setSavedMsg(null);
     try {
       const updated = await updateProfile({
         name: name.trim(),
-        phone: phone.trim() || null,
+        phone: phone.trim() ? normalizeIndianMobile(phone) : null,
         preferredLanguage,
       });
       setLang(updated.preferredLanguage);
+      setPhone(updated.phone || '');
       setSavedMsg('Profile preferences updated.');
+      await loadVerificationStatus();
     } catch (err) {
+      setFieldErrors((prev) => ({ ...prev, ...extractFieldErrors(err) }));
       setError(err instanceof Error ? err.message : 'Unable to save profile.');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleSendOtp = async (channel: 'email' | 'sms') => {
+    if (otpBusy) return;
+    setOtpBusy(true);
+    setOtpError(null);
+    setOtpSuccess(null);
+    try {
+      const res = await requestVerificationOtp(channel);
+      setOtpChannel(channel);
+      setOtpCode('');
+      setOtpSuccess(`Verification code sent to ${res.maskedTarget}.`);
+    } catch (err) {
+      setOtpError(err instanceof Error ? err.message : 'Unable to request verification code.');
+    } finally {
+      setOtpBusy(false);
+    }
+  };
+
+  const handleConfirmOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!otpChannel || otpBusy) return;
+    const codeErr = validateOtpCode(otpCode);
+    if (codeErr) {
+      setOtpError(codeErr);
+      return;
+    }
+    setOtpBusy(true);
+    setOtpError(null);
+    setOtpSuccess(null);
+    try {
+      const res = await confirmVerificationOtp(otpChannel, otpCode.trim());
+      setOtpSuccess(`${res.channel === 'email' ? 'Email' : 'Mobile number'} verified successfully.`);
+      setOtpChannel(null);
+      setOtpCode('');
+      await Promise.all([refreshUser(), loadVerificationStatus()]);
+    } catch (err) {
+      setOtpError(err instanceof Error ? err.message : 'Invalid verification code.');
+    } finally {
+      setOtpBusy(false);
     }
   };
 
@@ -128,36 +230,42 @@ export function CitizenProfilePage() {
       </div>
 
       {error && <ErrorAlert message={error} />}
-      {savedMsg && (
-        <div className="rounded-md border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs text-emerald-800">
-          {savedMsg}
-        </div>
-      )}
+      {savedMsg && <SuccessAlert message={savedMsg} />}
 
-      <form onSubmit={handleSave} className="rounded-lg border border-slate-200 bg-white p-5 space-y-4">
+      <form noValidate onSubmit={handleSave} className="rounded-lg border border-slate-200 bg-white p-5 space-y-4">
         <div className="space-y-1">
-          <label className="block text-xs font-medium text-slate-700">Full Name</label>
+          <label htmlFor="profile-name" className="block text-xs font-medium text-slate-700">Full Name</label>
           <input
+            id="profile-name"
             type="text"
-            required
-            minLength={2}
+            aria-invalid={Boolean(fieldErrors.name)}
+            aria-describedby={fieldErrors.name ? 'profile-name-error' : undefined}
             value={name}
             onChange={(e) => setName(e.target.value)}
+            onBlur={() => validateField('name', name)}
             className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm"
           />
+          <FieldError id="profile-name-error" message={fieldErrors.name} />
         </div>
         <div className="space-y-1">
-          <label className="block text-xs font-medium text-slate-700">Phone</label>
+          <label htmlFor="profile-phone" className="block text-xs font-medium text-slate-700">Indian Mobile Number</label>
           <input
+            id="profile-phone"
             type="tel"
+            aria-invalid={Boolean(fieldErrors.phone)}
+            aria-describedby={fieldErrors.phone ? 'profile-phone-error' : undefined}
             value={phone}
             onChange={(e) => setPhone(e.target.value)}
+            onBlur={() => validateField('phone', phone)}
+            placeholder="+91 9811001122"
             className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm"
           />
+          <FieldError id="profile-phone-error" message={fieldErrors.phone} />
         </div>
         <div className="space-y-1">
-          <label className="block text-xs font-medium text-slate-700">Preferred Language</label>
+          <label htmlFor="profile-lang" className="block text-xs font-medium text-slate-700">Preferred Language</label>
           <select
+            id="profile-lang"
             value={preferredLanguage}
             onChange={(e) => setPreferredLanguage(e.target.value as 'EN' | 'HI')}
             className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm bg-white"
@@ -174,6 +282,102 @@ export function CitizenProfilePage() {
           {saving ? 'Saving…' : 'Save Changes'}
         </button>
       </form>
+
+      {/* Contact Identity Verification */}
+      <section className="rounded-lg border border-slate-200 bg-white p-5 space-y-4">
+        <div className="flex items-center justify-between">
+          <div>
+            <h2 className="text-sm font-semibold text-[#0F2537]">Contact Identity Verification</h2>
+            <p className="text-xs text-slate-500">Verified only after genuine server-side OTP delivery confirmation.</p>
+          </div>
+        </div>
+
+        {otpError && <ErrorAlert message={otpError} />}
+        {otpSuccess && <SuccessAlert message={otpSuccess} />}
+
+        <div className="space-y-3 text-xs">
+          {/* Email verification row */}
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-slate-200 p-3">
+            <div className="space-y-0.5">
+              <div className="font-medium text-[#0F2537] flex items-center gap-1.5">
+                {user.emailVerified ? (
+                  <ShieldCheck className="w-4 h-4 text-emerald-700" />
+                ) : (
+                  <ShieldAlert className="w-4 h-4 text-amber-600" />
+                )}
+                <span>Email: {user.email}</span>
+              </div>
+              <div className="text-[11px] text-slate-500">
+                Status: {user.emailVerified ? 'Verified' : 'Unverified'} • Provider:{' '}
+                {verStatus?.providers.email.configured ? verStatus.providers.email.provider : 'Not Configured'}
+              </div>
+            </div>
+            {!user.emailVerified && (
+              <button
+                type="button"
+                disabled={otpBusy || !verStatus?.providers.email.configured}
+                onClick={() => void handleSendOtp('email')}
+                className="rounded-md border border-slate-300 px-3 py-1.5 text-xs font-medium text-[#0F2537] hover:bg-slate-50 disabled:opacity-50"
+              >
+                {verStatus?.providers.email.configured ? 'Send Email OTP' : 'Provider Not Configured'}
+              </button>
+            )}
+          </div>
+
+          {/* SMS verification row */}
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-slate-200 p-3">
+            <div className="space-y-0.5">
+              <div className="font-medium text-[#0F2537] flex items-center gap-1.5">
+                {user.phoneVerified ? (
+                  <ShieldCheck className="w-4 h-4 text-emerald-700" />
+                ) : (
+                  <ShieldAlert className="w-4 h-4 text-amber-600" />
+                )}
+                <span>Mobile: {user.phone ?? 'Not provided'}</span>
+              </div>
+              <div className="text-[11px] text-slate-500">
+                Status: {user.phoneVerified ? 'Verified' : 'Unverified'} • Provider:{' '}
+                {verStatus?.providers.sms.configured ? verStatus.providers.sms.provider : 'Not Configured'}
+              </div>
+            </div>
+            {!user.phoneVerified && (
+              <button
+                type="button"
+                disabled={otpBusy || !user.phone || !verStatus?.providers.sms.configured}
+                onClick={() => void handleSendOtp('sms')}
+                className="rounded-md border border-slate-300 px-3 py-1.5 text-xs font-medium text-[#0F2537] hover:bg-slate-50 disabled:opacity-50"
+              >
+                {!user.phone
+                  ? 'Add Mobile First'
+                  : verStatus?.providers.sms.configured
+                    ? 'Send SMS OTP'
+                    : 'Provider Not Configured'}
+              </button>
+            )}
+          </div>
+        </div>
+
+        {otpChannel && (
+          <form noValidate onSubmit={handleConfirmOtp} className="flex flex-col sm:flex-row gap-2 pt-2 border-t border-slate-100">
+            <input
+              type="text"
+              inputMode="numeric"
+              maxLength={6}
+              value={otpCode}
+              onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, ''))}
+              placeholder="Enter 6-digit OTP"
+              className="flex-1 rounded-md border border-slate-300 px-3 py-2 text-xs tabular-nums"
+            />
+            <button
+              type="submit"
+              disabled={otpBusy}
+              className="rounded-md bg-[#0F766E] px-4 py-2 text-xs font-medium text-white hover:bg-[#0D655E] disabled:opacity-50"
+            >
+              {otpBusy ? 'Verifying…' : 'Verify Code'}
+            </button>
+          </form>
+        )}
+      </section>
     </div>
   );
 }

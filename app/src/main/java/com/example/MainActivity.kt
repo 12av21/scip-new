@@ -287,6 +287,9 @@ fun ScipRootApp(viewModel: ScipViewModel = viewModel()) {
                 bundle = bundle,
                 language = uiState.language,
                 canWithdraw = canWithdraw,
+                canEdit = canWithdraw,
+                isSubmitting = uiState.isSubmitting,
+                onEdit = viewModel::editReport,
                 onWithdraw = viewModel::withdrawReport,
                 onDismiss = viewModel::closeReportDetail
             )

@@ -386,6 +386,20 @@ CREATE TABLE IF NOT EXISTS official_responses (
   created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS verification_challenges (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  channel TEXT NOT NULL CHECK (channel IN ('email', 'sms')),
+  target_masked TEXT NOT NULL,
+  code_hash TEXT NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  max_attempts INTEGER NOT NULL DEFAULT 5,
+  expires_at TEXT NOT NULL,
+  resend_available_at TEXT NOT NULL,
+  consumed_at TEXT,
+  created_at TEXT NOT NULL
+);
+
 -- Indexes mirroring SQLite runtime
 CREATE INDEX IF NOT EXISTS idx_reports_citizen ON reports(citizen_id);
 CREATE INDEX IF NOT EXISTS idx_reports_status ON reports(status_key);
@@ -424,6 +438,7 @@ CREATE INDEX IF NOT EXISTS idx_ai_messages_conversation ON ai_messages(conversat
 CREATE INDEX IF NOT EXISTS idx_citizen_response_drafts_report ON citizen_response_drafts(report_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_citizen_response_drafts_status ON citizen_response_drafts(status);
 CREATE INDEX IF NOT EXISTS idx_official_responses_report ON official_responses(report_id, approved_at DESC);
+CREATE INDEX IF NOT EXISTS idx_verification_challenges_user ON verification_challenges(user_id, channel, created_at DESC);
 
 -- Append-only immutability trigger for audit_logs
 CREATE OR REPLACE FUNCTION scip_block_audit_mutation()

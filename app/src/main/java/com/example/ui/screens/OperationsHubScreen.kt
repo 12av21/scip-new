@@ -60,6 +60,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.focus.onFocusChanged
 import com.example.R
 import com.example.data.SeedData
 import com.example.model.Incident
@@ -73,6 +75,7 @@ import com.example.ui.ScipUiState
 import com.example.ui.components.PriorityBadge
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.ScipColors
+import com.example.validation.ScipValidators
 
 @Composable
 fun OperationsHubScreen(
@@ -230,24 +233,28 @@ private fun IncidentReviewDialog(
     onDismiss: () -> Unit,
     onConfirm: (IncidentStatus, String, String?, String?) -> Unit
 ) {
-    var status by remember { mutableStateOf(if (incident.status == IncidentStatus.POTENTIAL) IncidentStatus.CONFIRMED else incident.status) }
-    var deptId by remember { mutableStateOf(incident.assignedDepartmentId ?: incident.category.deptId) }
-    var officerId by remember { mutableStateOf(incident.assignedOfficerId ?: "USR-OFF-01") }
-    var notes by remember { mutableStateOf(incident.reviewNotes ?: "") }
+    val allowedStatuses = remember(incident.status) {
+        ScipValidators.allowedNextIncidentStatuses(incident.status)
+    }
+    var status by remember(incident.id) {
+        mutableStateOf(
+            allowedStatuses.firstOrNull { it != incident.status } ?: incident.status
+        )
+    }
+    var deptId by remember(incident.id) { mutableStateOf(incident.assignedDepartmentId ?: incident.category.deptId) }
+    var officerId by remember(incident.id) { mutableStateOf(incident.assignedOfficerId ?: "USR-OFF-01") }
+    var notes by remember(incident.id) { mutableStateOf(incident.reviewNotes ?: "") }
+    var notesError by remember { mutableStateOf<String?>(null) }
+    var notesFocused by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Human Review: ${incident.id}") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Decision Status", style = MaterialTheme.typography.labelLarge)
+                Text("Decision Status (Current: ${incident.status.key})", style = MaterialTheme.typography.labelLarge)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(
-                        IncidentStatus.CONFIRMED,
-                        IncidentStatus.IN_PROGRESS,
-                        IncidentStatus.RESOLVED,
-                        IncidentStatus.DISMISSED
-                    ).forEach { st ->
+                    allowedStatuses.forEach { st ->
                         FilterChip(
                             selected = status == st,
                             onClick = { status = st },
@@ -267,25 +274,40 @@ private fun IncidentReviewDialog(
                 }
                 OutlinedTextField(
                     value = notes,
-                    onValueChange = { notes = it },
-                    label = { Text("Verification / Dispatch Notes") },
+                    onValueChange = {
+                        notes = it
+                        if (notesError != null) notesError = ScipValidators.validateReviewNotes(it)
+                    },
+                    label = { Text("Verification / Dispatch Notes *") },
+                    isError = notesError != null,
+                    supportingText = notesError?.let { msg -> { Text(msg) } },
                     minLines = 2,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onFocusChanged { fs ->
+                            if (fs.isFocused) notesFocused = true
+                            else if (notesFocused) notesError = ScipValidators.validateReviewNotes(notes)
+                        }
+                        .testTag("incident_review_notes_input")
                 )
             }
         },
         confirmButton = {
             Button(
                 onClick = {
-                    onConfirm(status, notes.ifBlank { "Reviewed via SCIP Operations Hub" }, deptId, officerId)
+                    val err = ScipValidators.validateReviewNotes(notes)
+                    notesError = err
+                    if (err == null) {
+                        onConfirm(status, notes.trim(), deptId, officerId)
+                    }
                 },
-                modifier = Modifier.testTag("confirm_incident_review_button")
+                modifier = Modifier.heightIn(min = 48.dp).testTag("confirm_incident_review_button")
             ) {
                 Text("Apply Decision")
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
         }
     )
 }
@@ -307,6 +329,10 @@ private fun FieldAndDeskTab(
     var checkHazard by remember { mutableStateOf(true) }
     var checkStructural by remember { mutableStateOf(false) }
     var checkUtility by remember { mutableStateOf(false) }
+    var inspectionErrors by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var obsFocused by remember { mutableStateOf(false) }
+    var actFocused by remember { mutableStateOf(false) }
+    var inspectionToVerify by remember { mutableStateOf<InspectionRecord?>(null) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -346,32 +372,77 @@ private fun FieldAndDeskTab(
                         ChecklistRow("Utility / grid impact checked", checkUtility) { checkUtility = it }
                         OutlinedTextField(
                             value = observations,
-                            onValueChange = { observations = it },
+                            onValueChange = {
+                                observations = it
+                                if (inspectionErrors.containsKey("observations")) {
+                                    val errs = ScipValidators.validateInspectionInput(verifiedStatus, it, recommendedAction)
+                                    inspectionErrors = if (errs.containsKey("observations")) {
+                                        inspectionErrors + ("observations" to errs["observations"]!!)
+                                    } else inspectionErrors - "observations"
+                                }
+                            },
                             label = { Text("Field Observations *") },
+                            isError = inspectionErrors.containsKey("observations"),
+                            supportingText = inspectionErrors["observations"]?.let { msg -> { Text(msg) } },
                             minLines = 2,
-                            modifier = Modifier.fillMaxWidth().testTag("inspection_observations_input")
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .onFocusChanged { fs ->
+                                    if (fs.isFocused) obsFocused = true
+                                    else if (obsFocused) {
+                                        val errs = ScipValidators.validateInspectionInput(verifiedStatus, observations, recommendedAction)
+                                        inspectionErrors = if (errs.containsKey("observations")) {
+                                            inspectionErrors + ("observations" to errs["observations"]!!)
+                                        } else inspectionErrors - "observations"
+                                    }
+                                }
+                                .testTag("inspection_observations_input")
                         )
                         OutlinedTextField(
                             value = recommendedAction,
-                            onValueChange = { recommendedAction = it },
+                            onValueChange = {
+                                recommendedAction = it
+                                if (inspectionErrors.containsKey("recommendedAction")) {
+                                    val errs = ScipValidators.validateInspectionInput(verifiedStatus, observations, it)
+                                    inspectionErrors = if (errs.containsKey("recommendedAction")) {
+                                        inspectionErrors + ("recommendedAction" to errs["recommendedAction"]!!)
+                                    } else inspectionErrors - "recommendedAction"
+                                }
+                            },
                             label = { Text("Recommended Crew Action *") },
+                            isError = inspectionErrors.containsKey("recommendedAction"),
+                            supportingText = inspectionErrors["recommendedAction"]?.let { msg -> { Text(msg) } },
                             singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .onFocusChanged { fs ->
+                                    if (fs.isFocused) actFocused = true
+                                    else if (actFocused) {
+                                        val errs = ScipValidators.validateInspectionInput(verifiedStatus, observations, recommendedAction)
+                                        inspectionErrors = if (errs.containsKey("recommendedAction")) {
+                                            inspectionErrors + ("recommendedAction" to errs["recommendedAction"]!!)
+                                        } else inspectionErrors - "recommendedAction"
+                                    }
+                                }
+                                .testTag("inspection_action_input")
                         )
                         Button(
-                            enabled = observations.trim().length >= 8 && recommendedAction.trim().length >= 5,
                             onClick = {
-                                onSubmitInspection(
-                                    selectedIncidentId,
-                                    verifiedStatus,
-                                    observations.trim(),
-                                    recommendedAction.trim(),
-                                    InspectionChecklist(checkPhysical, checkHazard, checkStructural, checkUtility)
-                                )
-                                observations = ""
-                                recommendedAction = ""
+                                val errs = ScipValidators.validateInspectionInput(verifiedStatus, observations, recommendedAction)
+                                inspectionErrors = errs
+                                if (errs.isEmpty()) {
+                                    onSubmitInspection(
+                                        selectedIncidentId,
+                                        verifiedStatus,
+                                        observations.trim(),
+                                        recommendedAction.trim(),
+                                        InspectionChecklist(checkPhysical, checkHazard, checkStructural, checkUtility)
+                                    )
+                                    observations = ""
+                                    recommendedAction = ""
+                                }
                             },
-                            modifier = Modifier.fillMaxWidth().testTag("submit_inspection_button")
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("submit_inspection_button")
                         ) {
                             Text("Submit Field Inspection")
                         }
@@ -406,8 +477,8 @@ private fun FieldAndDeskTab(
                     }
                     if (canVerifyDept && !insp.departmentVerified) {
                         OutlinedButton(
-                            onClick = { onVerifyInspection(insp, "Verified & work order queued by Department Desk.") },
-                            modifier = Modifier.fillMaxWidth().testTag("verify_inspection_${insp.id}")
+                            onClick = { inspectionToVerify = insp },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("verify_inspection_${insp.id}")
                         ) {
                             Icon(Icons.Default.VerifiedUser, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
@@ -417,6 +488,49 @@ private fun FieldAndDeskTab(
                 }
             }
         }
+    }
+
+    inspectionToVerify?.let { insp ->
+        var remarks by remember(insp.id) { mutableStateOf("Verified & work order queued by Department Desk.") }
+        var remarksError by remember { mutableStateOf<String?>(null) }
+        AlertDialog(
+            onDismissRequest = { inspectionToVerify = null },
+            title = { Text("Verify Inspection ${insp.id}") },
+            text = {
+                OutlinedTextField(
+                    value = remarks,
+                    onValueChange = {
+                        remarks = it
+                        if (remarksError != null) remarksError = ScipValidators.validateVerificationRemarks(it)
+                    },
+                    label = { Text("Department Remarks *") },
+                    isError = remarksError != null,
+                    supportingText = remarksError?.let { msg -> { Text(msg) } },
+                    minLines = 2,
+                    modifier = Modifier.fillMaxWidth().testTag("verify_inspection_remarks_input")
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val err = ScipValidators.validateVerificationRemarks(remarks)
+                        remarksError = err
+                        if (err == null) {
+                            onVerifyInspection(insp, remarks.trim())
+                            inspectionToVerify = null
+                        }
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("confirm_verify_inspection_button")
+                ) {
+                    Text("Confirm Verification")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { inspectionToVerify = null }, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 }
 

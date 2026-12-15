@@ -31,6 +31,15 @@ export interface RuntimeConfig {
   llmTimeoutMs: number;
   llmMaxOutputTokens: number;
   llmMaxConcurrent: number;
+  storageBackend: 'local' | 'r2';
+  r2Config: {
+    endpoint: string;
+    bucket: string;
+    accessKeyId: string;
+    secretAccessKey: string;
+  } | null;
+  hasEmailOtpProvider: boolean;
+  hasSmsOtpProvider: boolean;
 }
 
 export interface ConfigValidationResult {
@@ -289,6 +298,53 @@ export function validateRuntimeConfig(
     warnings.push('SCIP_LLM_PROVIDER=gemini but GEMINI_API_KEY is unset; deterministic fallback will be used.');
   }
 
+  const rawStorageBackend = (env.SCIP_STORAGE_BACKEND || 'local').trim().toLowerCase();
+  if (rawStorageBackend && rawStorageBackend !== 'local' && rawStorageBackend !== 'r2') {
+    errors.push('SCIP_STORAGE_BACKEND must be "local" or "r2" when set.');
+  }
+  const storageBackend: 'local' | 'r2' = rawStorageBackend === 'r2' ? 'r2' : 'local';
+  const r2AccountId = env.SCIP_R2_ACCOUNT_ID?.trim() || '';
+  const r2Endpoint =
+    env.SCIP_R2_ENDPOINT?.trim() ||
+    (r2AccountId ? `https://${r2AccountId}.r2.cloudflarestorage.com` : '');
+  const r2Bucket = env.SCIP_R2_BUCKET?.trim() || '';
+  const r2AccessKeyId = env.SCIP_R2_ACCESS_KEY_ID?.trim() || '';
+  const r2SecretAccessKey = env.SCIP_R2_SECRET_ACCESS_KEY?.trim() || '';
+  let r2Config: RuntimeConfig['r2Config'] = null;
+  if (storageBackend === 'r2') {
+    if (!r2Endpoint || !r2Bucket || !r2AccessKeyId || !r2SecretAccessKey) {
+      errors.push(
+        'SCIP_STORAGE_BACKEND=r2 requires SCIP_R2_BUCKET, SCIP_R2_ACCESS_KEY_ID, SCIP_R2_SECRET_ACCESS_KEY, and SCIP_R2_ENDPOINT (or SCIP_R2_ACCOUNT_ID).'
+      );
+    } else {
+      r2Config = {
+        endpoint: r2Endpoint,
+        bucket: r2Bucket,
+        accessKeyId: r2AccessKeyId,
+        secretAccessKey: r2SecretAccessKey,
+      };
+    }
+  } else if (strict) {
+    warnings.push('SCIP_STORAGE_BACKEND is "local"; configure SCIP_STORAGE_BACKEND=r2 for Cloudflare R2 object storage in production.');
+  }
+
+  const hasEmailOtpProvider = Boolean(
+    env.SCIP_OTP_EMAIL_HOST?.trim() &&
+      env.SCIP_OTP_EMAIL_FROM?.trim() &&
+      env.SCIP_OTP_EMAIL_USER?.trim() &&
+      env.SCIP_OTP_EMAIL_PASS?.trim()
+  );
+  const smsMode = env.SCIP_OTP_SMS_PROVIDER?.trim().toLowerCase() || '';
+  const hasSmsOtpProvider =
+    (smsMode === 'twilio' &&
+      Boolean(
+        env.SCIP_OTP_SMS_ACCOUNT_SID?.trim() &&
+          env.SCIP_OTP_SMS_AUTH_TOKEN?.trim() &&
+          env.SCIP_OTP_SMS_FROM?.trim()
+      )) ||
+    (smsMode === 'webhook' &&
+      Boolean(env.SCIP_OTP_SMS_WEBHOOK_URL?.trim() && env.SCIP_OTP_SMS_AUTH_TOKEN?.trim()));
+
   return {
     valid: errors.length === 0,
     errors,
@@ -321,6 +377,10 @@ export function validateRuntimeConfig(
       llmTimeoutMs,
       llmMaxOutputTokens,
       llmMaxConcurrent,
+      storageBackend,
+      r2Config,
+      hasEmailOtpProvider,
+      hasSmsOtpProvider,
     },
   };
 }

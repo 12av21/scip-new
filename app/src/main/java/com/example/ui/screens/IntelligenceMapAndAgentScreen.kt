@@ -58,6 +58,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.focus.onFocusChanged
 import com.example.R
 import com.example.model.Report
 import com.example.model.ReportCategory
@@ -67,6 +68,7 @@ import com.example.ui.ScipUiState
 import com.example.ui.components.PriorityBadge
 import com.example.ui.components.UrgencyBadge
 import com.example.ui.theme.ScipColors
+import com.example.validation.ScipValidators
 import kotlin.math.hypot
 
 @Composable
@@ -276,6 +278,8 @@ private fun DecisionAgentTab(
     onAskAgent: (String) -> Unit
 ) {
     var query by remember { mutableStateOf("") }
+    var queryError by remember { mutableStateOf<String?>(null) }
+    var queryFocused by remember { mutableStateOf(false) }
     val presets = listOf(
         "Cluster Summary",
         "Drainage & Flood Risks",
@@ -313,14 +317,33 @@ private fun DecisionAgentTab(
             ) {
                 OutlinedTextField(
                     value = query,
-                    onValueChange = { query = it },
+                    onValueChange = {
+                        query = it
+                        if (queryError != null) queryError = ScipValidators.validateAgentQuery(it)
+                    },
                     placeholder = { Text("Ask about P1 emergencies, clusters, flood corridors...") },
+                    isError = queryError != null,
+                    supportingText = queryError?.let { msg -> { Text(msg) } },
                     singleLine = true,
-                    modifier = Modifier.weight(1f).testTag("agent_query_input")
+                    modifier = Modifier
+                        .weight(1f)
+                        .onFocusChanged { fs ->
+                            if (fs.isFocused) queryFocused = true
+                            else if (queryFocused && query.isNotBlank()) {
+                                queryError = ScipValidators.validateAgentQuery(query)
+                            }
+                        }
+                        .testTag("agent_query_input")
                 )
                 IconButton(
-                    enabled = query.isNotBlank() && !uiState.isAgentLoading,
-                    onClick = { onAskAgent(query) },
+                    enabled = !uiState.isAgentLoading,
+                    onClick = {
+                        val err = ScipValidators.validateAgentQuery(query)
+                        queryError = err
+                        if (err == null) {
+                            onAskAgent(query.trim())
+                        }
+                    },
                     modifier = Modifier.size(48.dp).testTag("agent_send_button")
                 ) {
                     if (uiState.isAgentLoading) {
@@ -338,6 +361,7 @@ private fun DecisionAgentTab(
                     AssistChip(
                         onClick = {
                             query = preset
+                            queryError = null
                             onAskAgent(preset)
                         },
                         label = { Text(preset, style = MaterialTheme.typography.labelMedium) }

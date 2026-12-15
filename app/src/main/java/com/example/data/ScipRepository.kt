@@ -16,9 +16,11 @@ import com.example.model.ReportStatus
 import com.example.model.UrgencyLevel
 import com.example.model.User
 import com.example.model.UserRole
+import com.example.validation.ScipValidators
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import java.time.Duration
 import java.time.Instant
 import java.util.UUID
 
@@ -68,13 +70,48 @@ class ScipRepository(
         localityId: String?,
         pinCode: String?,
         locationSource: LocationSource,
+        locationAccuracyMeters: Double? = null,
         address: String?,
         landmark: String?,
         images: List<String>,
         actor: User
     ): Pair<Report, AIAnalysis> {
-        val now = Instant.now().toString()
+        val resolvedLocationName = locationName.trim().ifEmpty { "Selected Municipal Location" }
+        val validationErrors = ScipValidators.validateReportInput(
+            title = title,
+            description = description,
+            locationName = resolvedLocationName,
+            latitude = latitude,
+            longitude = longitude,
+            pinCode = pinCode,
+            accuracyMeters = locationAccuracyMeters,
+            address = address,
+            landmark = landmark,
+            imagesCount = images.size
+        )
+        if (validationErrors.isNotEmpty()) {
+            throw IllegalArgumentException(validationErrors.values.first())
+        }
+
+        val normalizedSource = if (ScipValidators.isSuspiciousDefaultPin(latitude, longitude, locationSource, locationAccuracyMeters)) {
+            LocationSource.PRESET
+        } else {
+            locationSource
+        }
+
+        val nowInstant = Instant.now()
+        val now = nowInstant.toString()
         val existingReports = reportsFlow.first()
+        val recentDup = existingReports.firstOrNull { rep ->
+            rep.citizenId == actor.id &&
+                rep.category == category &&
+                rep.title.trim().equals(title.trim(), ignoreCase = true) &&
+                runCatching { Duration.between(Instant.parse(rep.createdAt), nowInstant).seconds in 0..120 }.getOrDefault(false)
+        }
+        if (recentDup != null) {
+            throw IllegalStateException("Duplicate submission detected within 120 seconds (existing report ${recentDup.id}).")
+        }
+
         val existingIncidents = incidentsFlow.first()
         val reportId = "REP-MOB-${UUID.randomUUID().toString().take(8).uppercase()}"
 
@@ -83,7 +120,7 @@ class ScipRepository(
             title = title.trim(),
             description = description.trim(),
             category = category,
-            locationName = locationName.trim().ifEmpty { "Selected Municipal Location" },
+            locationName = resolvedLocationName,
             latitude = latitude,
             longitude = longitude,
             citizenId = actor.id,
@@ -98,7 +135,8 @@ class ScipRepository(
             blockId = blockId,
             localityId = localityId,
             pinCode = pinCode?.trim()?.ifEmpty { null },
-            locationSource = locationSource,
+            locationSource = normalizedSource,
+            locationAccuracyMeters = locationAccuracyMeters,
             address = address?.trim()?.ifEmpty { null },
             landmark = landmark?.trim()?.ifEmpty { null },
             createdAt = now,
@@ -176,9 +214,9 @@ class ScipRepository(
                 module = "reports",
                 recordId = reportId,
                 userId = actor.id,
-                userEmail = actor.email,
+                userEmail = ScipValidators.maskEmail(actor.email),
                 userRole = actor.role,
-                details = "Submitted report '$title' (${category.displayName}), Risk ${analysis.riskScore}/100",
+                details = "Submitted report '${newReport.title.take(80)}' (${category.displayName}), Risk ${analysis.riskScore}/100",
                 timestamp = now
             ).toEntity()
         )
@@ -200,7 +238,72 @@ class ScipRepository(
         return newReport to analysis
     }
 
+    suspend fun editReport(
+        reportId: String,
+        title: String,
+        description: String,
+        category: ReportCategory,
+        urgency: UrgencyLevel,
+        locationName: String,
+        latitude: Double,
+        longitude: Double,
+        pinCode: String?,
+        actor: User
+    ): Pair<Report, AIAnalysis> {
+        val existingReports = reportsFlow.first()
+        val existing = existingReports.firstOrNull { it.id == reportId }
+            ?: throw IllegalArgumentException("Report $reportId not found.")
+        if (existing.citizenId != actor.id && actor.role != UserRole.ADMIN) {
+            throw SecurityException("Only the report owner or an administrator may edit this report.")
+        }
+        val editErrors = ScipValidators.validateReportEditInput(
+            report = existing,
+            title = title,
+            description = description,
+            locationName = locationName,
+            latitude = latitude,
+            longitude = longitude,
+            pinCode = pinCode
+        )
+        if (editErrors.isNotEmpty()) {
+            throw IllegalArgumentException(editErrors.values.first())
+        }
+
+        val now = Instant.now().toString()
+        val updated = existing.copy(
+            title = title.trim(),
+            description = description.trim(),
+            category = category,
+            urgency = urgency,
+            locationName = locationName.trim(),
+            latitude = latitude,
+            longitude = longitude,
+            pinCode = pinCode?.trim()?.ifEmpty { null },
+            updatedAt = now
+        )
+        db.reportDao().upsert(updated.toEntity())
+        val analysis = aiRepository.analyzeReport(updated, existingReports.filter { it.id != reportId })
+        db.auditLogDao().insert(
+            AuditLog(
+                id = "AUD-${System.currentTimeMillis() % 100000}",
+                action = "REPORT_EDITED",
+                module = "reports",
+                recordId = reportId,
+                userId = actor.id,
+                userEmail = ScipValidators.maskEmail(actor.email),
+                userRole = actor.role,
+                details = "Updated report $reportId (${category.displayName}, ${urgency.key})",
+                timestamp = now
+            ).toEntity()
+        )
+        return updated to analysis
+    }
+
     suspend fun withdrawReport(reportId: String, actor: User) {
+        val existing = reportsFlow.first().firstOrNull { it.id == reportId }
+        if (existing != null && existing.citizenId != actor.id && actor.role != UserRole.ADMIN) {
+            throw SecurityException("Only the report owner or an administrator may withdraw this report.")
+        }
         val now = Instant.now().toString()
         db.reportDao().deleteById(reportId)
         db.auditLogDao().insert(
@@ -210,7 +313,7 @@ class ScipRepository(
                 module = "reports",
                 recordId = reportId,
                 userId = actor.id,
-                userEmail = actor.email,
+                userEmail = ScipValidators.maskEmail(actor.email),
                 userRole = actor.role,
                 details = "Citizen withdrew report $reportId",
                 timestamp = now
@@ -226,6 +329,12 @@ class ScipRepository(
         assignOfficerId: String?,
         actor: User
     ) {
+        ScipValidators.validateIncidentTransition(incident.status, newStatus)?.let {
+            throw IllegalStateException(it)
+        }
+        ScipValidators.validateReviewNotes(notes)?.let {
+            throw IllegalArgumentException(it)
+        }
         val now = Instant.now().toString()
         val dept = SeedData.DEPARTMENTS.firstOrNull { it.id == assignDepartmentId }
         val officer = SeedData.USERS.firstOrNull { it.id == assignOfficerId }
@@ -271,7 +380,7 @@ class ScipRepository(
                 module = "incidents",
                 recordId = incident.id,
                 userId = actor.id,
-                userEmail = actor.email,
+                userEmail = ScipValidators.maskEmail(actor.email),
                 userRole = actor.role,
                 details = "${actor.name} updated ${incident.id} -> ${newStatus.key}. ${notes.take(100)}",
                 timestamp = now
@@ -287,6 +396,10 @@ class ScipRepository(
         checklist: InspectionChecklist,
         actor: User
     ) {
+        val errors = ScipValidators.validateInspectionInput(verifiedStatus, observations, recommendedAction)
+        if (errors.isNotEmpty()) {
+            throw IllegalArgumentException(errors.values.first())
+        }
         val now = Instant.now().toString()
         val id = "INSP-${System.currentTimeMillis() % 100000}"
         val record = InspectionRecord(
@@ -309,7 +422,7 @@ class ScipRepository(
                 module = "incidents",
                 recordId = incidentId,
                 userId = actor.id,
-                userEmail = actor.email,
+                userEmail = ScipValidators.maskEmail(actor.email),
                 userRole = actor.role,
                 details = "Field Inspection $id logged ($verifiedStatus) for $incidentId",
                 timestamp = now
@@ -318,10 +431,13 @@ class ScipRepository(
     }
 
     suspend fun verifyInspection(inspection: InspectionRecord, remarks: String, actor: User) {
+        ScipValidators.validateVerificationRemarks(remarks)?.let {
+            throw IllegalArgumentException(it)
+        }
         val now = Instant.now().toString()
         val updated = inspection.copy(
             departmentVerified = true,
-            departmentRemarks = remarks.trim().ifEmpty { "Verified by ${actor.name}" },
+            departmentRemarks = remarks.trim(),
             verifiedByOfficerId = actor.id,
             verifiedByOfficerName = actor.name,
             verifiedAt = now

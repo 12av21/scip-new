@@ -234,7 +234,7 @@ test('Phase 12: online DB + evidence backup, tampered checksum detection, retent
 
     assert.equal(manifest.integrityCheck, 'ok');
     assert.equal(manifest.foreignKeyViolations, 0);
-    assert.equal(manifest.schemaVersion, 5);
+    assert.equal(manifest.schemaVersion, 6);
     assert.equal(manifest.uploads.length, 1);
     assert.equal(manifest.uploads[0].relativePath, uploadedFilename);
     assert.deepEqual(prunedBackups, ['scip-backup-expired-test']);

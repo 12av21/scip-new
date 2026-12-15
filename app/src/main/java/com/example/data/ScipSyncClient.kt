@@ -11,6 +11,7 @@ import com.example.model.Report
 import com.example.model.ReportCategory
 import com.example.model.ReportStatus
 import com.example.model.UrgencyLevel
+import com.example.validation.ScipValidators
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -52,7 +53,9 @@ data class SyncAuthUserDto(
     val departmentName: String? = null,
     val phone: String? = null,
     val status: String = "active",
-    val preferredLanguage: String = "EN"
+    val preferredLanguage: String = "EN",
+    val emailVerified: Boolean = false,
+    val phoneVerified: Boolean = false
 )
 
 @Serializable
@@ -79,6 +82,7 @@ data class SyncReportPushItem(
     val pinCode: String? = null,
     val images: List<String>? = null,
     val locationSource: String = "gps",
+    val locationAccuracyMeters: Double? = null,
     val createdAt: String? = null,
     val clientUpdatedAt: String? = null
 )
@@ -213,6 +217,20 @@ private data class SyncLoginRequest(val email: String, val password: String)
 private data class SyncRegisterRequest(val name: String, val email: String, val password: String)
 
 @Serializable
+private data class SyncReportEditRequest(
+    val title: String,
+    val description: String,
+    val category: String,
+    val urgency: String,
+    val locationName: String,
+    val latitude: Double,
+    val longitude: Double,
+    val pinCode: String? = null,
+    val locationSource: String? = null,
+    val locationAccuracyMeters: Double? = null
+)
+
+@Serializable
 private data class SyncErrorBody(val error: String? = null)
 
 /**
@@ -266,6 +284,8 @@ class ScipSyncClient(
 
     suspend fun login(baseUrl: String, email: String, password: String): SyncAuthResponse {
         val cleanBase = validateBaseUrl(baseUrl)
+        ScipValidators.validateEmail(email)?.let { throw IllegalArgumentException(it) }
+        ScipValidators.validatePassword(password, isRegistration = false)?.let { throw IllegalArgumentException(it) }
         val body = json.encodeToString(SyncLoginRequest(email.trim(), password))
         val raw = executeRequest("POST", "$cleanBase/api/v1/auth/login", null, body)
         return json.decodeFromString(raw)
@@ -278,6 +298,9 @@ class ScipSyncClient(
         password: String
     ): SyncAuthResponse {
         val cleanBase = validateBaseUrl(baseUrl)
+        ScipValidators.validateName(name)?.let { throw IllegalArgumentException(it) }
+        ScipValidators.validateEmail(email)?.let { throw IllegalArgumentException(it) }
+        ScipValidators.validatePassword(password, isRegistration = true)?.let { throw IllegalArgumentException(it) }
         val body = json.encodeToString(SyncRegisterRequest(name.trim(), email.trim(), password))
         val raw = executeRequest("POST", "$cleanBase/api/v1/auth/register", null, body)
         return json.decodeFromString(raw)
@@ -288,6 +311,54 @@ class ScipSyncClient(
         executeRequest("POST", "$cleanBase/api/v1/auth/logout", bearerToken, "{}")
     }
 
+    suspend fun editReport(
+        baseUrl: String,
+        bearerToken: String,
+        reportId: String,
+        title: String,
+        description: String,
+        category: ReportCategory,
+        urgency: UrgencyLevel,
+        locationName: String,
+        latitude: Double,
+        longitude: Double,
+        pinCode: String? = null,
+        locationSource: LocationSource? = null,
+        locationAccuracyMeters: Double? = null
+    ): SyncReportDto {
+        val cleanBase = validateBaseUrl(baseUrl)
+        ScipValidators.validateReportId(reportId)?.let { throw IllegalArgumentException(it) }
+        val fieldErrors = ScipValidators.validateReportInput(
+            title = title,
+            description = description,
+            locationName = locationName,
+            latitude = latitude,
+            longitude = longitude,
+            pinCode = pinCode,
+            accuracyMeters = locationAccuracyMeters
+        )
+        if (fieldErrors.isNotEmpty()) {
+            throw IllegalArgumentException(fieldErrors.values.first())
+        }
+        val body = json.encodeToString(
+            SyncReportEditRequest(
+                title = title.trim(),
+                description = description.trim(),
+                category = category.displayName,
+                urgency = urgency.key,
+                locationName = locationName.trim(),
+                latitude = latitude,
+                longitude = longitude,
+                pinCode = pinCode?.trim()?.ifEmpty { null },
+                locationSource = locationSource?.key,
+                locationAccuracyMeters = locationAccuracyMeters
+            )
+        )
+        val encodedId = URLEncoder.encode(reportId.trim(), StandardCharsets.UTF_8.name())
+        val raw = executeRequest("PATCH", "$cleanBase/api/v1/reports/$encodedId", bearerToken, body)
+        return json.decodeFromString(raw)
+    }
+
     suspend fun uploadEvidence(
         baseUrl: String,
         bearerToken: String,
@@ -296,6 +367,9 @@ class ScipSyncClient(
         bytes: ByteArray
     ): SyncUploadResponse = withContext(Dispatchers.IO) {
         val cleanBase = validateBaseUrl(baseUrl)
+        ScipValidators.validateImageAttachment(mimeType, bytes.size.toLong(), bytes)?.let {
+            throw IllegalArgumentException(it)
+        }
         val boundary = "----SCIPBoundary${UUID.randomUUID().toString().replace("-", "")}"
         val safeName = filename.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "evidence.jpg" }
         val payload = ByteArrayOutputStream().apply {
@@ -322,7 +396,7 @@ class ScipSyncClient(
             val text = stream?.bufferedReader(StandardCharsets.UTF_8)?.use { it.readText() }.orEmpty()
             if (code !in 200..299) {
                 val msg = runCatching { json.decodeFromString<SyncErrorBody>(text).error }.getOrNull()
-                throw SyncApiException(code, msg ?: "Evidence upload failed (HTTP $code)")
+                throw SyncApiException(code, msg?.take(200) ?: "Evidence upload failed (HTTP $code)")
             }
             json.decodeFromString(text)
         } finally {
@@ -353,6 +427,7 @@ class ScipSyncClient(
                 pinCode = r.pinCode,
                 images = if (remoteImages.isNotEmpty()) remoteImages else null,
                 locationSource = r.locationSource.key,
+                locationAccuracyMeters = r.locationAccuracyMeters,
                 createdAt = r.createdAt,
                 clientUpdatedAt = r.updatedAt
             )

@@ -382,8 +382,8 @@ describe('SCIP Phase 5C.1 Phase 2: Database Migration Safety', () => {
       cleanupTempDb(dbName);
     });
 
-    it('should initialize with schema version 5', () => {
-      assert.equal(getSchemaVersion(db), 5);
+    it('should initialize with schema version 6', () => {
+      assert.equal(getSchemaVersion(db), 6);
     });
 
     it('should have all expected tables', () => {
@@ -398,7 +398,8 @@ describe('SCIP Phase 5C.1 Phase 2: Database Migration Safety', () => {
         'report_department_attributions', 'report_department_attribution_history',
         'lifecycle_events', 'assignment_history', 'sla_configs',
         'first_human_responses',
-        'ai_conversations', 'ai_messages', 'citizen_response_drafts', 'official_responses'
+        'ai_conversations', 'ai_messages', 'citizen_response_drafts', 'official_responses',
+        'verification_challenges'
       ];
       for (const expected of expectedTables) {
         assert.ok(tables.includes(expected), `Missing table: ${expected}`);
@@ -444,17 +445,19 @@ describe('SCIP Phase 5C.1 Phase 2: Database Migration Safety', () => {
 
     it('should record all migrations in schema_migrations', () => {
       const migrations = getMigrationRecords(db);
-      assert.equal(migrations.length, 5);
+      assert.equal(migrations.length, 6);
       assert.equal(migrations[0].version, 1);
       assert.equal(migrations[1].version, 2);
       assert.equal(migrations[2].version, 3);
       assert.equal(migrations[3].version, 4);
       assert.equal(migrations[4].version, 5);
+      assert.equal(migrations[5].version, 6);
       assert.ok(migrations[0].name.includes('initial'));
       assert.ok(migrations[1].name.includes('phase10'));
       assert.ok(migrations[2].name.includes('department_performance_intelligence'));
       assert.ok(migrations[3].name.includes('department_performance_history'));
       assert.ok(migrations[4].name.includes('ai_conversations'));
+      assert.ok(migrations[5].name.includes('verification_challenges'));
     });
   });
 
@@ -495,15 +498,15 @@ describe('SCIP Phase 5C.1 Phase 2: Database Migration Safety', () => {
       assert.ok(!hasAssignmentHistory, 'assignment_history should not exist in raw V2');
       assert.ok(!hasSlaConfigs, 'sla_configs should not exist in raw V2');
       
-      // After ScipDatabase constructor runs, schema version should be 4 (migrations applied)
-      assert.equal(getSchemaVersion(db), 5);
+      // After ScipDatabase constructor runs, schema version should be 6 (migrations applied)
+      assert.equal(getSchemaVersion(db), 6);
     });
 
-    it('should have upgraded to v4 and preserved all legacy records', () => {
+    it('should have upgraded to v6 and preserved all legacy records', () => {
       // Migrations already ran in before hook; verify final state
       const post = recordPostMigrationState(db);
       
-      assert.equal(post.schemaVersion, 5);
+      assert.equal(post.schemaVersion, 6);
       // Data should be preserved
       assert.equal(post.departments, 4);
       assert.equal(post.users, 5);  // 5 pre-populated users (seedIfEmpty doesn't add authority due to V2 CHECK constraint)
@@ -585,8 +588,8 @@ describe('SCIP Phase 5C.1 Phase 2: Database Migration Safety', () => {
       
       // Compare all states
       for (const [label, state] of [['1st', state1], ['2nd', state2], ['3rd', state3], ['4th', state4]]) {
-        assert.equal(state.schemaVersion, 5, `${label}: schema version`);
-        assert.equal(state.migrationRecords.length, 5, `${label}: migration count`);
+        assert.equal(state.schemaVersion, 6, `${label}: schema version`);
+        assert.equal(state.migrationRecords.length, 6, `${label}: migration count`);
         assert.equal(state.departmentCategoryMappings, 8, `${label}: mappings count`);
         assert.equal(state.reportDepartmentAttributions, state.reports, `${label}: attributions match reports`);
         assert.equal(state.mappingHistory, 0, `${label}: mapping history count (initial canonical not tracked)`);
@@ -598,7 +601,7 @@ describe('SCIP Phase 5C.1 Phase 2: Database Migration Safety', () => {
       const finalDb = new ScipDatabase(getTempDbPath(dbName));
       const migrations = getMigrationRecords(finalDb);
       const versions = migrations.map(m => m.version);
-      assert.deepEqual(versions, [1, 2, 3, 4, 5]);
+      assert.deepEqual(versions, [1, 2, 3, 4, 5, 6]);
       finalDb.close();
       
       cleanupTempDb(dbName);
@@ -1115,7 +1118,7 @@ describe('SCIP Phase 5C.1 Phase 2: Database Migration Safety', () => {
       
       // Reopen
       db = new ScipDatabase(dbPath);
-      assert.equal(getSchemaVersion(db), 5);
+      assert.equal(getSchemaVersion(db), 6);
       assert.equal(db.listReports().length, originalCount);
       assert.equal(db.listDepartmentCategoryMappings().length, originalMappings);
       assert.equal(db.listReportDepartmentAttributions().length, originalAttributions);
@@ -1221,7 +1224,7 @@ describe('SCIP Phase 5C.1 Phase 2: Database Migration Safety', () => {
       
       // Should be able to reopen immediately
       const db2 = new ScipDatabase(dbPath);
-      assert.equal(getSchemaVersion(db2), 5);
+      assert.equal(getSchemaVersion(db2), 6);
       db2.close();
       
       if (fs.existsSync(dbPath)) fs.unlinkSync(dbPath);
@@ -1230,13 +1233,16 @@ describe('SCIP Phase 5C.1 Phase 2: Database Migration Safety', () => {
 
   describe('9. Production Database Verification (Read-Only)', () => {
     it('should verify production database unchanged', () => {
-      const prodPath = path.join('E:\\projects\\scip new\\web\\backend\\data', 'scip_shared.db');
-      assert.ok(fs.existsSync(prodPath));
-      
+      const candidates = [
+        path.resolve('data/scip_shared.db'),
+        path.resolve('web/backend/data/scip_shared.db'),
+      ];
+      const prodPath = candidates.find((p) => fs.existsSync(p));
+      assert.ok(prodPath, 'Production scip_shared.db snapshot must exist');
+
       const stats = fs.statSync(prodPath);
       assert.equal(stats.size, 4096);
-      assert.equal(stats.mtime.toISOString().split('T')[0], '2026-12-07');
-      
+
       const hash = crypto.createHash('sha256').update(fs.readFileSync(prodPath)).digest('hex').toUpperCase();
       assert.equal(hash, '5C9DEC1886CC01F5F2307EE1EA87F9B32A4CEF0F8F9A2C68BEEBC558013BEDAB');
     });

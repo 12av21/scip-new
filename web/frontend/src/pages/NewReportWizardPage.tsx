@@ -1,7 +1,15 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { LocateFixed, Sparkles, Upload, X } from 'lucide-react';
-import { apiRequest, resolveMediaUrl } from '../lib/api';
+import { apiRequest, extractFieldErrors } from '../lib/api';
+import {
+  validateCategory,
+  validateCoordinates,
+  validateImageFiles,
+  validateOptionalPinCode,
+  validateRequiredText,
+  validateUrgency,
+} from '../lib/validation';
 import {
   REPORT_CATEGORIES,
   type GeographyData,
@@ -10,7 +18,7 @@ import {
   type ReportCategory,
   type UrgencyLevel,
 } from '../types';
-import { ErrorAlert } from '../components/UiPrimitives';
+import { AuthenticatedImage, ErrorAlert, FieldError } from '../components/UiPrimitives';
 
 interface AiPreviewSuggestion {
   predictedCategory: ReportCategory;
@@ -27,6 +35,11 @@ const MAX_LNG = 77.24;
 export function NewReportWizardPage() {
   const navigate = useNavigate();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const idempotencyKeyRef = useRef<string>(
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? `web-${crypto.randomUUID()}`
+      : `web-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+  );
 
   const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
   const [geo, setGeo] = useState<GeographyData | null>(null);
@@ -44,8 +57,11 @@ export function NewReportWizardPage() {
   const [localityId, setLocalityId] = useState('IN-LOC-DL-01');
   const [locationName, setLocationName] = useState('');
   const [pinCode, setPinCode] = useState('110001');
+  const [latInput, setLatInput] = useState('28.6142');
+  const [lngInput, setLngInput] = useState('77.2091');
   const [latitude, setLatitude] = useState(28.6142);
   const [longitude, setLongitude] = useState(77.2091);
+  const [locationAccuracyMeters, setLocationAccuracyMeters] = useState<number | null>(null);
   const [locationSource, setLocationSource] = useState<LocationSource>('preset');
   const [gpsStatus, setGpsStatus] = useState<string | null>(null);
 
@@ -53,7 +69,8 @@ export function NewReportWizardPage() {
   const [uploadedUrls, setUploadedUrls] = useState<string[]>([]);
   const [uploading, setUploading] = useState(false);
 
-  // Submission
+  // Validation & Submission
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -65,7 +82,6 @@ export function NewReportWizardPage() {
       });
   }, []);
 
-  // Debounced AI suggestion preview — never silently overrides citizen's choices
   useEffect(() => {
     const combined = `${title} ${description}`.trim();
     if (combined.length < 10) {
@@ -83,7 +99,6 @@ export function NewReportWizardPage() {
     return () => clearTimeout(timer);
   }, [title, description]);
 
-  // Draw coordinate grid on step 2
   useEffect(() => {
     if (step !== 2 || !canvasRef.current) return;
     const canvas = canvasRef.current;
@@ -123,14 +138,46 @@ export function NewReportWizardPage() {
     ctx.fill();
   }, [step, latitude, longitude]);
 
+  const setFieldError = (key: string, msg: string | null) => {
+    setFieldErrors((prev) => {
+      const next = { ...prev };
+      if (msg) next[key] = msg;
+      else delete next[key];
+      return next;
+    });
+  };
+
   const handleCanvasClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     const normX = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
     const normY = Math.min(1, Math.max(0, (e.clientY - rect.top) / rect.height));
-    setLongitude(Number((MIN_LNG + normX * (MAX_LNG - MIN_LNG)).toFixed(5)));
-    setLatitude(Number((MAX_LAT - normY * (MAX_LAT - MIN_LAT)).toFixed(5)));
+    const nextLng = Number((MIN_LNG + normX * (MAX_LNG - MIN_LNG)).toFixed(5));
+    const nextLat = Number((MAX_LAT - normY * (MAX_LAT - MIN_LAT)).toFixed(5));
+    setLongitude(nextLng);
+    setLatitude(nextLat);
+    setLngInput(String(nextLng));
+    setLatInput(String(nextLat));
+    setLocationAccuracyMeters(null);
     setLocationSource('manual_map');
+    setFieldError('latitude', null);
+    setFieldError('longitude', null);
     setGpsStatus('Manual coordinate pin updated.');
+  };
+
+  const handleCoordBlur = () => {
+    const parsedLat = Number(latInput);
+    const parsedLng = Number(lngInput);
+    const errs = validateCoordinates(parsedLat, parsedLng, locationAccuracyMeters);
+    setFieldError('latitude', errs.latitude ?? null);
+    setFieldError('longitude', errs.longitude ?? null);
+    if (!errs.latitude && !errs.longitude) {
+      setLatitude(parsedLat);
+      setLongitude(parsedLng);
+      setLocationAccuracyMeters(null);
+      if (locationSource === 'gps' || locationSource === 'preset') {
+        setLocationSource('manual_map');
+      }
+    }
   };
 
   const captureBrowserGps = () => {
@@ -141,10 +188,18 @@ export function NewReportWizardPage() {
     setGpsStatus('Requesting GPS fix…');
     navigator.geolocation.getCurrentPosition(
       (pos) => {
-        setLatitude(Number(pos.coords.latitude.toFixed(5)));
-        setLongitude(Number(pos.coords.longitude.toFixed(5)));
+        const lat = Number(pos.coords.latitude.toFixed(5));
+        const lng = Number(pos.coords.longitude.toFixed(5));
+        const acc = Number.isFinite(pos.coords.accuracy) ? Math.round(pos.coords.accuracy) : null;
+        setLatitude(lat);
+        setLongitude(lng);
+        setLatInput(String(lat));
+        setLngInput(String(lng));
+        setLocationAccuracyMeters(acc);
         setLocationSource('gps');
-        setGpsStatus(`GPS captured (±${Math.round(pos.coords.accuracy)}m)`);
+        setFieldError('latitude', null);
+        setFieldError('longitude', null);
+        setGpsStatus(`Device GPS declared (±${acc ?? '?'}m)`);
       },
       () => {
         setGpsStatus('Location permission denied or unavailable. Map pin remains editable.');
@@ -154,21 +209,29 @@ export function NewReportWizardPage() {
   };
 
   const handleFileUpload = async (files: FileList | null) => {
-    if (!files || files.length === 0) return;
+    if (!files || files.length === 0 || uploading) return;
+    const selectedFiles = Array.from(files);
+    const fileError = validateImageFiles(selectedFiles, uploadedUrls.length);
+    if (fileError) {
+      setFieldError('files', fileError);
+      setError(fileError);
+      return;
+    }
+    setFieldError('files', null);
     setUploading(true);
     setError(null);
     try {
       const formData = new FormData();
-      Array.from(files)
-        .slice(0, 4 - uploadedUrls.length)
-        .forEach((f) => formData.append('files', f));
+      selectedFiles.forEach((f) => formData.append('files', f));
       const res = await apiRequest<{ files: string[] }>('/uploads', {
         method: 'POST',
         body: formData,
       });
       setUploadedUrls((prev) => [...prev, ...res.files].slice(0, 4));
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Upload failed.');
+      const msg = e instanceof Error ? e.message : 'Upload failed.';
+      setFieldError('files', msg);
+      setError(msg);
     } finally {
       setUploading(false);
     }
@@ -177,28 +240,49 @@ export function NewReportWizardPage() {
   const validateStepAndNext = () => {
     setError(null);
     if (step === 1) {
-      if (title.trim().length < 5) {
-        setError('Please enter a descriptive headline (at least 5 characters).');
-        return;
-      }
-      if (description.trim().length < 12) {
-        setError('Please provide details of at least 12 characters.');
+      const tErr = validateRequiredText(title, 'Issue headline', 5, 160);
+      const dErr = validateRequiredText(description, 'Detailed observation', 12, 3000);
+      const cErr = validateCategory(category);
+      const uErr = validateUrgency(urgency);
+      const errs: Record<string, string> = {};
+      if (tErr) errs.title = tErr;
+      if (dErr) errs.description = dErr;
+      if (cErr) errs.category = cErr;
+      if (uErr) errs.urgency = uErr;
+      setFieldErrors(errs);
+      if (Object.keys(errs).length > 0) {
+        setError('Please fix the highlighted fields before continuing.');
         return;
       }
       setStep(2);
     } else if (step === 2) {
-      if (pinCode && !/^[1-9][0-9]{5}$/.test(pinCode.trim())) {
-        setError('Enter a valid 6-digit Indian PIN code (cannot start with 0).');
-        return;
-      }
-      if (locationName.trim().length < 2) {
+      let resolvedLocName = locationName.trim();
+      if (resolvedLocName.length < 2) {
         const matchedLoc = geo?.localities.find((l) => l.id === localityId)?.name;
-        if (matchedLoc) setLocationName(matchedLoc);
-        else {
-          setError('Please enter a street or landmark name.');
-          return;
+        if (matchedLoc) {
+          resolvedLocName = matchedLoc;
+          setLocationName(matchedLoc);
         }
       }
+      const parsedLat = Number(latInput);
+      const parsedLng = Number(lngInput);
+      const locErr = validateRequiredText(resolvedLocName, 'Spot / street name', 2, 160);
+      const pinErr = validateOptionalPinCode(pinCode);
+      const coordErrs = validateCoordinates(parsedLat, parsedLng, locationAccuracyMeters);
+
+      const errs: Record<string, string> = {};
+      if (locErr) errs.locationName = locErr;
+      if (pinErr) errs.pinCode = pinErr;
+      if (coordErrs.latitude) errs.latitude = coordErrs.latitude;
+      if (coordErrs.longitude) errs.longitude = coordErrs.longitude;
+      if (coordErrs.accuracy) errs.latitude = coordErrs.accuracy;
+      setFieldErrors(errs);
+      if (Object.keys(errs).length > 0) {
+        setError('Please correct the location details before continuing.');
+        return;
+      }
+      setLatitude(parsedLat);
+      setLongitude(parsedLng);
       setStep(3);
     } else if (step === 3) {
       setStep(4);
@@ -206,6 +290,7 @@ export function NewReportWizardPage() {
   };
 
   const handleFinalSubmit = async () => {
+    if (submitting) return;
     setSubmitting(true);
     setError(null);
     try {
@@ -216,6 +301,9 @@ export function NewReportWizardPage() {
 
       const res = await apiRequest<{ report: Report }>('/reports', {
         method: 'POST',
+        headers: {
+          'Idempotency-Key': idempotencyKeyRef.current,
+        },
         body: JSON.stringify({
           title: title.trim(),
           description: description.trim(),
@@ -229,11 +317,13 @@ export function NewReportWizardPage() {
           localityId: localityId || null,
           pinCode: pinCode.trim() || null,
           locationSource,
+          locationAccuracyMeters,
           images: uploadedUrls,
         }),
       });
       navigate(`/citizen/reports?id=${encodeURIComponent(res.report.id)}`);
     } catch (e) {
+      setFieldErrors((prev) => ({ ...prev, ...extractFieldErrors(e) }));
       setError(e instanceof Error ? e.message : 'Submission failed.');
     } finally {
       setSubmitting(false);
@@ -274,25 +364,35 @@ export function NewReportWizardPage() {
         {step === 1 && (
           <>
             <div className="space-y-1.5">
-              <label className="block text-xs font-medium text-slate-700">Issue Headline *</label>
+              <label htmlFor="report-title" className="block text-xs font-medium text-slate-700">Issue Headline *</label>
               <input
+                id="report-title"
                 type="text"
+                aria-invalid={Boolean(fieldErrors.title)}
+                aria-describedby={fieldErrors.title ? 'report-title-error' : undefined}
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
+                onBlur={() => setFieldError('title', validateRequiredText(title, 'Issue headline', 5, 160))}
                 placeholder="e.g., Blocked stormwater drain outside Sector 4 Market"
                 className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-[#0F766E] focus:outline-none"
               />
+              <FieldError id="report-title-error" message={fieldErrors.title} />
             </div>
 
             <div className="space-y-1.5">
-              <label className="block text-xs font-medium text-slate-700">Detailed Observation *</label>
+              <label htmlFor="report-description" className="block text-xs font-medium text-slate-700">Detailed Observation *</label>
               <textarea
+                id="report-description"
                 rows={4}
+                aria-invalid={Boolean(fieldErrors.description)}
+                aria-describedby={fieldErrors.description ? 'report-desc-error' : undefined}
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
+                onBlur={() => setFieldError('description', validateRequiredText(description, 'Detailed observation', 12, 3000))}
                 placeholder="Describe visible infrastructure impact, hazards, and approximate duration..."
                 className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-[#0F766E] focus:outline-none"
               />
+              <FieldError id="report-desc-error" message={fieldErrors.description} />
             </div>
 
             {aiSuggestion && (
@@ -321,8 +421,9 @@ export function NewReportWizardPage() {
 
             <div className="grid sm:grid-cols-2 gap-4">
               <div className="space-y-1.5">
-                <label className="block text-xs font-medium text-slate-700">Category</label>
+                <label htmlFor="report-category" className="block text-xs font-medium text-slate-700">Category</label>
                 <select
+                  id="report-category"
                   value={category}
                   onChange={(e) => setCategory(e.target.value as ReportCategory)}
                   className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm bg-white"
@@ -333,8 +434,9 @@ export function NewReportWizardPage() {
                 </select>
               </div>
               <div className="space-y-1.5">
-                <label className="block text-xs font-medium text-slate-700">Urgency</label>
+                <label htmlFor="report-urgency" className="block text-xs font-medium text-slate-700">Urgency</label>
                 <select
+                  id="report-urgency"
                   value={urgency}
                   onChange={(e) => setUrgency(e.target.value as UrgencyLevel)}
                   className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm bg-white"
@@ -353,8 +455,9 @@ export function NewReportWizardPage() {
           <>
             <div className="grid sm:grid-cols-3 gap-3">
               <div className="space-y-1">
-                <label className="block text-xs font-medium text-slate-700">State / UT</label>
+                <label htmlFor="report-state" className="block text-xs font-medium text-slate-700">State / UT</label>
                 <select
+                  id="report-state"
                   value={stateId}
                   onChange={(e) => {
                     const nextState = e.target.value;
@@ -373,8 +476,9 @@ export function NewReportWizardPage() {
                 </select>
               </div>
               <div className="space-y-1">
-                <label className="block text-xs font-medium text-slate-700">District</label>
+                <label htmlFor="report-district" className="block text-xs font-medium text-slate-700">District</label>
                 <select
+                  id="report-district"
                   value={districtId}
                   onChange={(e) => {
                     setDistrictId(e.target.value);
@@ -391,8 +495,9 @@ export function NewReportWizardPage() {
                 </select>
               </div>
               <div className="space-y-1">
-                <label className="block text-xs font-medium text-slate-700">Locality</label>
+                <label htmlFor="report-locality" className="block text-xs font-medium text-slate-700">Locality</label>
                 <select
+                  id="report-locality"
                   value={localityId}
                   onChange={(e) => {
                     setLocalityId(e.target.value);
@@ -411,25 +516,68 @@ export function NewReportWizardPage() {
 
             <div className="grid sm:grid-cols-3 gap-3">
               <div className="sm:col-span-2 space-y-1">
-                <label className="block text-xs font-medium text-slate-700">Spot / Street Name *</label>
+                <label htmlFor="report-location-name" className="block text-xs font-medium text-slate-700">Spot / Street Name *</label>
                 <input
+                  id="report-location-name"
                   type="text"
+                  aria-invalid={Boolean(fieldErrors.locationName)}
+                  aria-describedby={fieldErrors.locationName ? 'report-loc-error' : undefined}
                   value={locationName}
                   onChange={(e) => setLocationName(e.target.value)}
+                  onBlur={() => setFieldError('locationName', validateRequiredText(locationName, 'Spot / street name', 2, 160))}
                   placeholder="e.g., Sector 4 Market Gate 2"
                   className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm"
                 />
+                <FieldError id="report-loc-error" message={fieldErrors.locationName} />
               </div>
               <div className="space-y-1">
-                <label className="block text-xs font-medium text-slate-700">PIN Code</label>
+                <label htmlFor="report-pin" className="block text-xs font-medium text-slate-700">PIN Code</label>
                 <input
+                  id="report-pin"
                   type="text"
                   maxLength={6}
+                  aria-invalid={Boolean(fieldErrors.pinCode)}
+                  aria-describedby={fieldErrors.pinCode ? 'report-pin-error' : undefined}
                   value={pinCode}
                   onChange={(e) => setPinCode(e.target.value.replace(/\D/g, ''))}
+                  onBlur={() => setFieldError('pinCode', validateOptionalPinCode(pinCode))}
                   placeholder="110001"
                   className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm tabular-nums"
                 />
+                <FieldError id="report-pin-error" message={fieldErrors.pinCode} />
+              </div>
+            </div>
+
+            <div className="grid sm:grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <label htmlFor="report-lat" className="block text-xs font-medium text-slate-700">Latitude (-90 to 90)</label>
+                <input
+                  id="report-lat"
+                  type="number"
+                  step="any"
+                  aria-invalid={Boolean(fieldErrors.latitude)}
+                  aria-describedby={fieldErrors.latitude ? 'report-lat-error' : undefined}
+                  value={latInput}
+                  onChange={(e) => setLatInput(e.target.value)}
+                  onBlur={handleCoordBlur}
+                  className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm tabular-nums"
+                />
+                <FieldError id="report-lat-error" message={fieldErrors.latitude} />
+              </div>
+              <div className="space-y-1">
+                <label htmlFor="report-lng" className="block text-xs font-medium text-slate-700">Longitude (-180 to 180)</label>
+                <input
+                  id="report-lng"
+                  type="number"
+                  step="any"
+                  aria-invalid={Boolean(fieldErrors.longitude)}
+                  aria-describedby={fieldErrors.longitude ? 'report-lng-error' : undefined}
+                  value={lngInput}
+                  onChange={(e) => setLngInput(e.target.value)}
+                  onBlur={handleCoordBlur}
+                  className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm tabular-nums"
+                />
+                <FieldError id="report-lng-error" message={fieldErrors.longitude} />
               </div>
             </div>
 
@@ -437,6 +585,7 @@ export function NewReportWizardPage() {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="text-xs text-slate-600 tabular-nums">
                   Coordinates: {latitude}, {longitude} • Source: <span className="uppercase font-medium">{locationSource}</span>
+                  {locationAccuracyMeters !== null ? ` (±${locationAccuracyMeters}m)` : ''}
                   {gpsStatus ? ` — ${gpsStatus}` : ''}
                 </div>
                 <button
@@ -481,12 +630,13 @@ export function NewReportWizardPage() {
                 className="hidden"
               />
             </label>
+            <FieldError message={fieldErrors.files} />
 
             {uploadedUrls.length > 0 && (
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 {uploadedUrls.map((url) => (
                   <div key={url} className="relative rounded-md border border-slate-200 overflow-hidden bg-slate-100 aspect-square">
-                    <img src={resolveMediaUrl(url)} alt="Uploaded evidence" className="w-full h-full object-cover" />
+                    <AuthenticatedImage src={url} alt="Uploaded evidence" className="w-full h-full object-cover" />
                     <button
                       type="button"
                       aria-label="Remove attachment"

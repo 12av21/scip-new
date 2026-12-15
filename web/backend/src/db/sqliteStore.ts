@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { ScipDatabase } from './database.js';
 import { REQUIRED_SCIP_TABLES } from './postgresMigrations.js';
 import type { ScipStore, StoreHealthStatus } from './store.js';
+import type { OtpChannel, OtpChallengeRecord } from '../security/otpVerification.js';
 
 /**
  * Async ScipStore implementation backed by the local SQLite database.
@@ -34,7 +35,7 @@ export class SqliteScipStore implements ScipStore {
     const presentTablesCount = REQUIRED_SCIP_TABLES.filter((t) => existing.has(t)).length;
     const missingTables = REQUIRED_SCIP_TABLES.filter((t) => !existing.has(t));
     return {
-      ok: schemaVersion >= 5 && missingTables.length === 0,
+      ok: schemaVersion >= 6 && missingTables.length === 0,
       engine: 'sqlite',
       schemaVersion,
       presentTablesCount,
@@ -459,5 +460,21 @@ export class SqliteScipStore implements ScipStore {
 
   public async recordAndroidSyncActivity(syncedCount: number, now: string) {
     this.sqlite.recordAndroidSyncActivity(syncedCount, now);
+  }
+
+  public async createVerificationChallenge(record: OtpChallengeRecord) {
+    this.sqlite.createVerificationChallenge(record);
+  }
+
+  public async getLatestVerificationChallenge(userId: string, channel: OtpChannel) {
+    return this.sqlite.getLatestVerificationChallenge(userId, channel);
+  }
+
+  public async incrementVerificationAttempt(id: string) {
+    return this.sqlite.incrementVerificationAttempt(id);
+  }
+
+  public async consumeVerificationChallenge(id: string, consumedAt: string) {
+    return this.sqlite.consumeVerificationChallenge(id, consumedAt);
   }
 }

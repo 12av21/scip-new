@@ -12,6 +12,7 @@ interface AuthContextValue {
   register: (payload: { name: string; email: string; password: string; phone?: string }) => Promise<User>;
   claimAdmin: (password: string) => Promise<User>;
   updateProfile: (payload: { name?: string; phone?: string | null; preferredLanguage?: 'EN' | 'HI' }) => Promise<User>;
+  refreshUser: () => Promise<void>;
   logout: () => Promise<void>;
 }
 
@@ -85,6 +86,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return res.user;
   };
 
+  const refreshUser = async (): Promise<void> => {
+    const res = await apiRequest<{ user: User }>('/auth/me');
+    setUser(res.user);
+  };
+
   const logout = async (): Promise<void> => {
     try {
       await apiRequest('/auth/logout', { method: 'POST' });
@@ -107,6 +113,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         register,
         claimAdmin,
         updateProfile,
+        refreshUser,
         logout,
       }}
     >

@@ -205,13 +205,26 @@ export function HowItWorksPage() {
 export function PublicTrackPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [refId, setRefId] = useState(searchParams.get('id') || 'REP-2026-001');
+  const [fieldError, setFieldError] = useState<string | null>(null);
   const [result, setResult] = useState<PublicTrackResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const validateRefId = (val: string): string | null => {
+    const clean = val.trim();
+    if (!clean) return 'Enter a report reference ID (e.g. REP-2026-001).';
+    if (!/^[A-Z0-9_-]{3,60}$/i.test(clean)) {
+      return 'Reference ID must be 3-60 letters, numbers, hyphens, or underscores.';
+    }
+    return null;
+  };
+
   const performLookup = async (idToLookup: string) => {
+    if (loading) return;
+    const msg = validateRefId(idToLookup);
+    setFieldError(msg);
+    if (msg) return;
     const clean = idToLookup.trim().toUpperCase();
-    if (!clean) return;
     setLoading(true);
     setError(null);
     try {
@@ -242,29 +255,41 @@ export function PublicTrackPage() {
       </div>
 
       <form
+        noValidate
         onSubmit={(e) => {
           e.preventDefault();
           void performLookup(refId);
         }}
-        className="flex flex-col sm:flex-row gap-2"
+        className="space-y-1"
       >
-        <div className="relative flex-1">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={refId}
-            onChange={(e) => setRefId(e.target.value)}
-            placeholder="REP-2026-001"
-            className="w-full rounded-lg border border-slate-300 bg-white pl-9 pr-3 py-2 text-sm focus:border-[#0F766E] focus:outline-none"
-          />
+        <div className="flex flex-col sm:flex-row gap-2">
+          <div className="relative flex-1">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              aria-label="Report Reference ID"
+              aria-invalid={Boolean(fieldError)}
+              aria-describedby={fieldError ? 'track-ref-error' : undefined}
+              value={refId}
+              onChange={(e) => setRefId(e.target.value)}
+              onBlur={() => setFieldError(validateRefId(refId))}
+              placeholder="REP-2026-001"
+              className="w-full rounded-lg border border-slate-300 bg-white pl-9 pr-3 py-2 text-sm focus:border-[#0F766E] focus:outline-none"
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={loading}
+            className="rounded-lg bg-[#0F2537] px-5 py-2 text-sm font-medium text-white hover:bg-[#1A3954] disabled:opacity-50"
+          >
+            {loading ? 'Searching…' : 'Track'}
+          </button>
         </div>
-        <button
-          type="submit"
-          disabled={loading}
-          className="rounded-lg bg-[#0F2537] px-5 py-2 text-sm font-medium text-white hover:bg-[#1A3954] disabled:opacity-50"
-        >
-          {loading ? 'Searching…' : 'Track'}
-        </button>
+        {fieldError && (
+          <p id="track-ref-error" role="alert" className="text-xs text-red-700">
+            {fieldError}
+          </p>
+        )}
       </form>
 
       {error && <ErrorAlert message={error} />}

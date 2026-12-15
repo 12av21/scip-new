@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { acceptAiRecommendation, getOfficerDecisionHistory, getCurrentOfficerDecision, overrideOperationalPriority, type OfficerDecision } from '../lib/decisionApi';
-import { ApiError } from '../lib/api';
+import { validateRequiredText } from '../lib/validation';
+import { FieldError } from './UiPrimitives';
 
 interface Props {
   reportId: string;
@@ -13,6 +14,7 @@ export function HumanDecisionPanel({ reportId, aiPriority, canDecide }: Props) {
   const [history, setHistory] = useState<OfficerDecision[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [reasonError, setReasonError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [overridePriority, setOverridePriority] = useState<'P0' | 'P1' | 'P2' | 'P3'>('P2');
   const [reason, setReason] = useState('');
@@ -29,7 +31,7 @@ export function HumanDecisionPanel({ reportId, aiPriority, canDecide }: Props) {
       setCurrent(cur);
       setHistory(hist.items);
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : 'Unable to load decisions.');
+      setError(e instanceof Error ? e.message : 'Unable to load decisions.');
     } finally {
       setLoading(false);
     }
@@ -49,14 +51,17 @@ export function HumanDecisionPanel({ reportId, aiPriority, canDecide }: Props) {
       const hist = await getOfficerDecisionHistory(reportId);
       setHistory(hist.items);
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : 'Accept failed.');
+      setError(e instanceof Error ? e.message : 'Accept failed.');
     } finally {
       setSubmitting(false);
     }
   };
 
   const handleOverride = async () => {
-    if (submitting || !reason.trim()) return;
+    if (submitting) return;
+    const msg = validateRequiredText(reason, 'Override reason', 5, 1000);
+    setReasonError(msg);
+    if (msg) return;
     setSubmitting(true);
     setError(null);
     try {
@@ -65,8 +70,9 @@ export function HumanDecisionPanel({ reportId, aiPriority, canDecide }: Props) {
       const hist = await getOfficerDecisionHistory(reportId);
       setHistory(hist.items);
       setReason('');
+      setReasonError(null);
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : 'Override failed.');
+      setError(e instanceof Error ? e.message : 'Override failed.');
     } finally {
       setSubmitting(false);
     }
@@ -76,8 +82,8 @@ export function HumanDecisionPanel({ reportId, aiPriority, canDecide }: Props) {
   if (error) return <div>{error} <button onClick={() => void load()}>Retry</button></div>;
 
   return (
-    <section>
-      <h3>Human Operational Decision</h3>
+    <section className="space-y-2 text-xs">
+      <h3 className="font-semibold text-[#0F2537]">Human Operational Decision</h3>
       {current ? (
         <div>
           <div>Operational priority: {current.operationalPriority}</div>
@@ -89,25 +95,50 @@ export function HumanDecisionPanel({ reportId, aiPriority, canDecide }: Props) {
         <div>No human decision recorded yet.</div>
       )}
       {canDecide && (
-        <div>
-          <button onClick={() => void handleAccept()} disabled={submitting || !aiPriority}>
+        <div className="space-y-2">
+          <button
+            type="button"
+            onClick={() => void handleAccept()}
+            disabled={submitting || !aiPriority}
+            className="rounded border border-slate-300 px-3 py-1 font-medium disabled:opacity-50"
+          >
             Accept AI recommendation
           </button>
-          <div>
-            <select value={overridePriority} onChange={(e) => setOverridePriority(e.target.value as 'P0' | 'P1' | 'P2' | 'P3')}>
-              <option value="P0">P0</option>
-              <option value="P1">P1</option>
-              <option value="P2">P2</option>
-              <option value="P3">P3</option>
-            </select>
-            <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Override reason (required)" />
-            <button onClick={() => void handleOverride()} disabled={submitting || !reason.trim()}>
-              Override
-            </button>
+          <div className="space-y-1">
+            <div className="flex flex-wrap gap-2">
+              <select
+                value={overridePriority}
+                onChange={(e) => setOverridePriority(e.target.value as 'P0' | 'P1' | 'P2' | 'P3')}
+                className="rounded border border-slate-300 px-2 py-1"
+              >
+                <option value="P0">P0</option>
+                <option value="P1">P1</option>
+                <option value="P2">P2</option>
+                <option value="P3">P3</option>
+              </select>
+              <input
+                value={reason}
+                onChange={(e) => setReason(e.target.value)}
+                onBlur={() => setReasonError(validateRequiredText(reason, 'Override reason', 5, 1000))}
+                placeholder="Override reason (min 5 chars)"
+                className="flex-1 rounded border border-slate-300 px-2 py-1"
+              />
+              <button
+                type="button"
+                onClick={() => void handleOverride()}
+                disabled={submitting}
+                className="rounded bg-[#0F2537] px-3 py-1 text-white disabled:opacity-50"
+              >
+                Override
+              </button>
+            </div>
+            <FieldError message={reasonError} />
           </div>
         </div>
       )}
-      <button onClick={() => setShowHistory((v) => !v)}>{showHistory ? 'Hide history' : 'Show history'}</button>
+      <button type="button" onClick={() => setShowHistory((v) => !v)} className="underline">
+        {showHistory ? 'Hide history' : 'Show history'}
+      </button>
       {showHistory && (
         <ul>
           {history.map((d) => (

@@ -35,6 +35,7 @@ export const REQUIRED_SCIP_TABLES = [
   'ai_messages',
   'citizen_response_drafts',
   'official_responses',
+  'verification_challenges',
 ] as const;
 
 export interface PostgresMigrationRecord {
@@ -701,6 +702,30 @@ export async function runPostgresMigrations(pg: ScipPostgresPool): Promise<Postg
         });
         newlyAppliedVersions.push(5);
         applied.add(5);
+      }
+
+      if (!applied.has(6)) {
+        await runMigrationTransaction(client, 6, 'verification_challenges_and_integrity', async (c) => {
+          await c.query(`
+            CREATE TABLE IF NOT EXISTS verification_challenges (
+              id TEXT PRIMARY KEY,
+              user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+              channel TEXT NOT NULL CHECK (channel IN ('email', 'sms')),
+              target_masked TEXT NOT NULL,
+              code_hash TEXT NOT NULL,
+              attempts INTEGER NOT NULL DEFAULT 0,
+              max_attempts INTEGER NOT NULL DEFAULT 5,
+              expires_at TEXT NOT NULL,
+              resend_available_at TEXT NOT NULL,
+              consumed_at TEXT,
+              created_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_verification_challenges_user
+              ON verification_challenges(user_id, channel, created_at DESC);
+          `);
+        });
+        newlyAppliedVersions.push(6);
+        applied.add(6);
       }
 
       existingTables = await listPublicTables(client);

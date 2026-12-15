@@ -152,8 +152,8 @@ describe('PostgreSQL & Neon Configuration, Fail-Closed Behavior, and Schema Veri
     }
   });
 
-  it('defines all 30 required SCIP tables and audit immutability triggers in postgresSchema.sql', () => {
-    assert.equal(REQUIRED_SCIP_TABLES.length, 30);
+  it('defines all 31 required SCIP tables and audit immutability triggers in postgresSchema.sql', () => {
+    assert.equal(REQUIRED_SCIP_TABLES.length, 31);
     const schemaPath = path.resolve('src/db/postgresSchema.sql');
     const fallbackSchemaPath = path.resolve('web/backend/src/db/postgresSchema.sql');
     const resolvedSchema = fs.existsSync(schemaPath) ? schemaPath : fallbackSchemaPath;
@@ -217,8 +217,8 @@ describe('Live Neon / PostgreSQL Integration Suite (requires TEST_DATABASE_URL o
     try {
       const initSummary = await initializeAndSeedPostgres({ DATABASE_URL: livePgUrl });
       assert.equal(initSummary.ok, true);
-      assert.equal(initSummary.schemaVersion, 5);
-      assert.equal(initSummary.presentTablesCount, 30);
+      assert.equal(initSummary.schemaVersion, 6);
+      assert.equal(initSummary.presentTablesCount, 31);
       assert.ok((initSummary.tableCounts.departments ?? 0) >= 4);
       assert.ok((initSummary.tableCounts.users ?? 0) >= 7);
       assert.ok((initSummary.tableCounts.reports ?? 0) >= 14);
@@ -230,12 +230,12 @@ describe('Live Neon / PostgreSQL Integration Suite (requires TEST_DATABASE_URL o
         logLevel: 'silent',
       });
 
-      // Verify idempotent re-run of migrations + all 30 tables present
+      // Verify idempotent re-run of migrations + all 31 tables present
       const mig2 = await runPostgresMigrations(pool);
-      assert.equal(mig2.currentVersion, 5);
+      assert.equal(mig2.currentVersion, 6);
       assert.deepEqual(mig2.newlyAppliedVersions, []);
       assert.equal(mig2.missingTables.length, 0);
-      assert.equal(mig2.presentTables.length, 30);
+      assert.equal(mig2.presentTables.length, 31);
 
       server = app.listen(0, '127.0.0.1');
       await new Promise<void>((resolve) => server!.once('listening', resolve));
@@ -253,8 +253,8 @@ describe('Live Neon / PostgreSQL Integration Suite (requires TEST_DATABASE_URL o
       assert.equal(readyBody.ready, true);
       assert.equal(readyBody.engine, 'postgres');
       assert.equal(readyBody.checks.database, 'ok');
-      assert.equal(readyBody.checks.schemaVersion, 5);
-      assert.equal(readyBody.checks.presentTablesCount, 30);
+      assert.equal(readyBody.checks.schemaVersion, 6);
+      assert.equal(readyBody.checks.presentTablesCount, 31);
 
       // Transaction rollback check against live PostgreSQL
       const deptCountBefore = (await db.listDepartments()).length;

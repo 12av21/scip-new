@@ -42,6 +42,7 @@ const ORDERED_TABLES = [
   'ai_messages',
   'citizen_response_drafts',
   'official_responses',
+  'verification_challenges',
 ] as const;
 
 export interface ExportManifest {

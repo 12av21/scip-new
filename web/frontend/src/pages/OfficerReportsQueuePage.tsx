@@ -82,25 +82,35 @@ export function OfficerReportsQueuePage() {
   return (
     <div className="space-y-5">
       <h1 className="text-xl font-semibold text-[#0F2537]">Officer Report Queue</h1>
-      <div className="flex gap-2">
-        <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search" />
-        <select value={status} onChange={(e) => setStatus(e.target.value)}>
+      <div className="flex flex-wrap gap-2">
+        <input
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Search"
+          aria-label="Search officer reports"
+          maxLength={120}
+          className="rounded border px-2 py-1 text-sm"
+        />
+        <select value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Filter by status" className="rounded border px-2 py-1 text-sm">
           <option value="">All statuses</option>
           <option value="submitted">Submitted</option>
+          <option value="triaged">Triaged</option>
+          <option value="in_progress">In Progress</option>
+          <option value="resolved">Resolved</option>
         </select>
-        <select value={priority} onChange={(e) => setPriority(e.target.value)}>
+        <select value={priority} onChange={(e) => setPriority(e.target.value)} aria-label="Filter by priority" className="rounded border px-2 py-1 text-sm">
           <option value="">All priorities</option>
           <option value="P0">P0</option>
           <option value="P1">P1</option>
           <option value="P2">P2</option>
           <option value="P3">P3</option>
         </select>
-        <select value={assessmentFilter} onChange={(e) => setAssessmentFilter(e.target.value)}>
+        <select value={assessmentFilter} onChange={(e) => setAssessmentFilter(e.target.value)} aria-label="Filter by assessment status" className="rounded border px-2 py-1 text-sm">
           <option value="">All assessments</option>
           <option value="assessed">Assessed</option>
           <option value="pending">Pending</option>
         </select>
-        <button onClick={() => void load(1)}>Apply</button>
+        <button type="button" onClick={() => void load(1)} className="rounded bg-[#0F2537] px-3 py-1 text-sm text-white">Apply</button>
       </div>
       {error && <ErrorAlert message={error} onRetry={() => void load(pagination.page)} />}
       {loading ? (

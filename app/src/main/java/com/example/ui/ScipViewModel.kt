@@ -36,6 +36,7 @@ import com.example.model.SpatioTemporalCluster
 import com.example.model.UrgencyLevel
 import com.example.model.User
 import com.example.model.UserRole
+import com.example.validation.ScipValidators
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -281,10 +282,12 @@ class ScipViewModel(application: Application) : AndroidViewModel(application) {
         localityId: String?,
         pinCode: String?,
         locationSource: LocationSource,
+        locationAccuracyMeters: Double?,
         address: String?,
         landmark: String?,
         images: List<String>
     ) {
+        if (_isSubmitting.value) return
         viewModelScope.launch {
             _isSubmitting.value = true
             try {
@@ -304,6 +307,7 @@ class ScipViewModel(application: Application) : AndroidViewModel(application) {
                         localityId = localityId,
                         pinCode = pinCode,
                         locationSource = locationSource,
+                        locationAccuracyMeters = locationAccuracyMeters,
                         address = address,
                         landmark = landmark,
                         images = images,
@@ -313,7 +317,69 @@ class ScipViewModel(application: Application) : AndroidViewModel(application) {
                 _lastSubmittedId.value = report.id
                 _bannerMessage.value = "Grievance ${report.id} filed • AI Risk ${analysis.riskScore}/100"
             } catch (e: Exception) {
-                _bannerMessage.value = "Submission error: ${e.localizedMessage ?: "Unknown error"}"
+                _bannerMessage.value = "Submission error: ${e.localizedMessage ?: "Validation failed"}"
+            } finally {
+                _isSubmitting.value = false
+            }
+        }
+    }
+
+    fun editReport(
+        reportId: String,
+        title: String,
+        description: String,
+        category: ReportCategory,
+        urgency: UrgencyLevel,
+        locationName: String,
+        latitude: Double,
+        longitude: Double,
+        pinCode: String?
+    ) {
+        if (_isSubmitting.value) return
+        viewModelScope.launch {
+            _isSubmitting.value = true
+            try {
+                val (updated, _) = withContext(Dispatchers.IO) {
+                    repository.editReport(
+                        reportId = reportId,
+                        title = title,
+                        description = description,
+                        category = category,
+                        urgency = urgency,
+                        locationName = locationName,
+                        latitude = latitude,
+                        longitude = longitude,
+                        pinCode = pinCode,
+                        actor = _currentUser.value
+                    )
+                }
+                val token = inMemorySyncToken
+                val url = _syncStatus.value.serverUrl
+                if (!token.isNullOrBlank() && _syncStatus.value.isConnected) {
+                    runCatching {
+                        syncClient.editReport(
+                            baseUrl = url,
+                            bearerToken = token,
+                            reportId = updated.id,
+                            title = updated.title,
+                            description = updated.description,
+                            category = updated.category,
+                            urgency = updated.urgency,
+                            locationName = updated.locationName,
+                            latitude = updated.latitude,
+                            longitude = updated.longitude,
+                            pinCode = updated.pinCode,
+                            locationSource = updated.locationSource,
+                            locationAccuracyMeters = updated.locationAccuracyMeters
+                        )
+                    }
+                }
+                if (_selectedReportBundle.value?.report?.id == updated.id) {
+                    openReportDetail(updated)
+                }
+                _bannerMessage.value = "Grievance ${updated.id} updated."
+            } catch (e: Exception) {
+                _bannerMessage.value = "Edit failed: ${e.localizedMessage ?: "Validation failed"}"
             } finally {
                 _isSubmitting.value = false
             }
@@ -321,23 +387,45 @@ class ScipViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun withdrawReport(reportId: String) {
-        viewModelScope.launch(Dispatchers.IO) {
-            repository.withdrawReport(reportId, _currentUser.value)
-            synchronized(pendingWithdrawnIds) {
-                pendingWithdrawnIds.add(reportId)
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    repository.withdrawReport(reportId, _currentUser.value)
+                }
+                synchronized(pendingWithdrawnIds) {
+                    pendingWithdrawnIds.add(reportId)
+                }
+                _selectedReportBundle.value = null
+                _bannerMessage.value = "Report $reportId withdrawn from active docket."
+            } catch (e: Exception) {
+                _bannerMessage.value = "Withdraw failed: ${e.localizedMessage ?: "Unauthorized"}"
             }
-            _selectedReportBundle.value = null
-            _bannerMessage.value = "Report $reportId withdrawn from active docket."
         }
     }
 
     fun connectAndSync(serverUrl: String, email: String, password: String) {
+        if (_syncStatus.value.isSyncing) return
+        val emailErr = ScipValidators.validateEmail(email)
+        val passErr = ScipValidators.validatePassword(password, isRegistration = false)
+        val urlErr = runCatching { ScipSyncClient.validateBaseUrl(serverUrl) }.exceptionOrNull()?.message
+        val preflightErr = urlErr ?: emailErr ?: passErr
+        if (preflightErr != null) {
+            _syncStatus.value = _syncStatus.value.copy(lastError = preflightErr)
+            _bannerMessage.value = "Sync validation failed: $preflightErr"
+            return
+        }
         viewModelScope.launch {
             _syncStatus.value = _syncStatus.value.copy(serverUrl = serverUrl.trim(), isSyncing = true, lastError = null)
             try {
                 syncClient.checkSchemaVersion(serverUrl)
                 val auth = syncClient.login(serverUrl, email, password)
                 inMemorySyncToken = auth.token
+                if (_currentUser.value.email.equals(auth.user.email, ignoreCase = true)) {
+                    _currentUser.value = _currentUser.value.copy(
+                        emailVerified = auth.user.emailVerified,
+                        phoneVerified = auth.user.phoneVerified
+                    )
+                }
                 _syncStatus.value = _syncStatus.value.copy(
                     serverUrl = serverUrl.trim(),
                     isConnected = true,
@@ -450,16 +538,22 @@ class ScipViewModel(application: Application) : AndroidViewModel(application) {
         departmentId: String? = null,
         officerId: String? = null
     ) {
-        viewModelScope.launch(Dispatchers.IO) {
-            repository.reviewIncident(
-                incident = incident,
-                newStatus = newStatus,
-                notes = notes,
-                assignDepartmentId = departmentId,
-                assignOfficerId = officerId,
-                actor = _currentUser.value
-            )
-            _bannerMessage.value = "Incident ${incident.id} updated to ${newStatus.key}"
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    repository.reviewIncident(
+                        incident = incident,
+                        newStatus = newStatus,
+                        notes = notes,
+                        assignDepartmentId = departmentId,
+                        assignOfficerId = officerId,
+                        actor = _currentUser.value
+                    )
+                }
+                _bannerMessage.value = "Incident ${incident.id} updated to ${newStatus.key}"
+            } catch (e: Exception) {
+                _bannerMessage.value = "Review error: ${e.localizedMessage ?: "Invalid transition"}"
+            }
         }
     }
 
@@ -470,28 +564,45 @@ class ScipViewModel(application: Application) : AndroidViewModel(application) {
         recommendedAction: String,
         checklist: InspectionChecklist
     ) {
-        viewModelScope.launch(Dispatchers.IO) {
-            repository.submitInspection(
-                incidentId = incidentId,
-                verifiedStatus = verifiedStatus,
-                observations = observations,
-                recommendedAction = recommendedAction,
-                checklist = checklist,
-                actor = _currentUser.value
-            )
-            _bannerMessage.value = "Field inspection logged for $incidentId"
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    repository.submitInspection(
+                        incidentId = incidentId,
+                        verifiedStatus = verifiedStatus,
+                        observations = observations,
+                        recommendedAction = recommendedAction,
+                        checklist = checklist,
+                        actor = _currentUser.value
+                    )
+                }
+                _bannerMessage.value = "Field inspection logged for $incidentId"
+            } catch (e: Exception) {
+                _bannerMessage.value = "Inspection error: ${e.localizedMessage ?: "Validation failed"}"
+            }
         }
     }
 
     fun verifyInspection(inspection: InspectionRecord, remarks: String) {
-        viewModelScope.launch(Dispatchers.IO) {
-            repository.verifyInspection(inspection, remarks, _currentUser.value)
-            _bannerMessage.value = "Inspection ${inspection.id} verified by department desk"
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    repository.verifyInspection(inspection, remarks, _currentUser.value)
+                }
+                _bannerMessage.value = "Inspection ${inspection.id} verified by department desk"
+            } catch (e: Exception) {
+                _bannerMessage.value = "Verification error: ${e.localizedMessage ?: "Validation failed"}"
+            }
         }
     }
 
     fun askAgent(query: String) {
-        if (query.isBlank()) return
+        val queryError = ScipValidators.validateAgentQuery(query)
+        if (queryError != null) {
+            _bannerMessage.value = queryError
+            return
+        }
+        if (_isAgentLoading.value) return
         viewModelScope.launch {
             _isAgentLoading.value = true
             try {

@@ -1,6 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { Building2, Compass, Database, History, Settings, Users } from 'lucide-react';
-import { ApiError, apiRequest } from '../lib/api';
+import { ApiError, apiRequest, extractFieldErrors } from '../lib/api';
+import {
+  normalizeIndianMobile,
+  validateCreateUserForm,
+  validateDepartmentForm,
+  validateNumericRange,
+  validateRequiredText,
+} from '../lib/validation';
 import {
   REPORT_CATEGORIES,
   type AuditLog,
@@ -10,7 +17,7 @@ import {
   type User,
   type UserRole,
 } from '../types';
-import { EmptyState, ErrorAlert } from '../components/UiPrimitives';
+import { EmptyState, ErrorAlert, FieldError, SuccessAlert } from '../components/UiPrimitives';
 
 interface DataSourceItem {
   id: string;
@@ -38,9 +45,12 @@ export function AdminUsersPage() {
 
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
+  const [phone, setPhone] = useState('');
   const [role, setRole] = useState<UserRole>('officer');
   const [departmentId, setDepartmentId] = useState('');
   const [password, setPassword] = useState('');
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [creating, setCreating] = useState(false);
 
   const load = async () => {
     setLoading(true);
@@ -65,14 +75,21 @@ export function AdminUsersPage() {
 
   const createOperator = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (creating) return;
+    const errs = validateCreateUserForm({ name, email, phone, role, departmentId, password });
+    setFieldErrors(errs);
+    if (Object.keys(errs).length > 0) return;
+
+    setCreating(true);
     setError(null);
     setNotice(null);
     try {
       await apiRequest('/admin/users', {
         method: 'POST',
         body: JSON.stringify({
-          name,
-          email,
+          name: name.trim(),
+          email: email.trim(),
+          phone: phone.trim() ? normalizeIndianMobile(phone) : null,
           role,
           departmentId: departmentId || null,
           password,
@@ -80,11 +97,16 @@ export function AdminUsersPage() {
       });
       setName('');
       setEmail('');
+      setPhone('');
       setPassword('');
+      setFieldErrors({});
       setNotice('User account created with hashed credentials.');
       await load();
     } catch (e) {
+      setFieldErrors((prev) => ({ ...prev, ...extractFieldErrors(e) }));
       setError(e instanceof ApiError ? e.message : 'Unable to create user.');
+    } finally {
+      setCreating(false);
     }
   };
 
@@ -117,68 +139,94 @@ export function AdminUsersPage() {
         </div>
       )}
 
-      <form onSubmit={createOperator} className="rounded-lg border border-slate-200 bg-white p-5 space-y-3">
+      <form noValidate onSubmit={createOperator} className="rounded-lg border border-slate-200 bg-white p-5 space-y-3">
         <div className="flex items-center gap-2 text-sm font-semibold text-[#0F2537]">
           <Users className="w-4 h-4 text-[#0F766E]" />
           Create Citizen or Operator Account
         </div>
-        <div className="grid sm:grid-cols-2 lg:grid-cols-5 gap-3">
-          <input
-            type="text"
-            required
-            minLength={2}
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="Full name"
-            className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
-          />
-          <input
-            type="email"
-            required
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            placeholder="Email address"
-            className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
-          />
-          <select
-            value={role}
-            onChange={(e) => setRole(e.target.value as UserRole)}
-            className="rounded-lg border border-slate-300 px-3 py-2 text-xs bg-white"
-          >
-            <option value="citizen">citizen</option>
-            <option value="officer">officer</option>
-            <option value="dept_officer">dept_officer</option>
-            <option value="analyst">analyst</option>
-            <option value="authority">authority</option>
-            <option value="admin">admin</option>
-          </select>
-          <select
-            value={departmentId}
-            onChange={(e) => setDepartmentId(e.target.value)}
-            className="rounded-lg border border-slate-300 px-3 py-2 text-xs bg-white"
-          >
-            <option value="">No department</option>
-            {departments.map((d) => (
-              <option key={d.id} value={d.id}>
-                {d.code} — {d.name}
-              </option>
-            ))}
-          </select>
-          <input
-            type="password"
-            required
-            minLength={8}
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            placeholder="Initial password (8+ chars)"
-            className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
-          />
+        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          <div>
+            <input
+              type="text"
+              aria-label="Full name"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Full name"
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+            />
+            <FieldError message={fieldErrors.name} />
+          </div>
+          <div>
+            <input
+              type="email"
+              aria-label="Email address"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="Email address"
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+            />
+            <FieldError message={fieldErrors.email} />
+          </div>
+          <div>
+            <input
+              type="tel"
+              aria-label="Indian mobile number"
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              placeholder="Indian mobile (optional)"
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+            />
+            <FieldError message={fieldErrors.phone} />
+          </div>
+          <div>
+            <select
+              aria-label="Role"
+              value={role}
+              onChange={(e) => setRole(e.target.value as UserRole)}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs bg-white"
+            >
+              <option value="citizen">citizen</option>
+              <option value="officer">officer</option>
+              <option value="dept_officer">dept_officer</option>
+              <option value="analyst">analyst</option>
+              <option value="authority">authority</option>
+              <option value="admin">admin</option>
+            </select>
+          </div>
+          <div>
+            <select
+              aria-label="Department"
+              value={departmentId}
+              onChange={(e) => setDepartmentId(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs bg-white"
+            >
+              <option value="">No department</option>
+              {departments.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.code} — {d.name}
+                </option>
+              ))}
+            </select>
+            <FieldError message={fieldErrors.departmentId} />
+          </div>
+          <div>
+            <input
+              type="password"
+              aria-label="Initial password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="Initial password (8+ chars)"
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+            />
+            <FieldError message={fieldErrors.password} />
+          </div>
         </div>
         <button
           type="submit"
-          className="rounded-lg bg-[#0F2537] px-4 py-2 text-xs font-medium text-white hover:bg-[#193A56]"
+          disabled={creating}
+          className="rounded-lg bg-[#0F2537] px-4 py-2 text-xs font-medium text-white hover:bg-[#193A56] disabled:opacity-50"
         >
-          Provision Account
+          {creating ? 'Provisioning…' : 'Provision Account'}
         </button>
       </form>
 
@@ -243,7 +291,10 @@ export function AdminDepartmentsPage() {
   const [phone, setPhone] = useState('');
   const [description, setDescription] = useState('');
   const [selectedCategories, setSelectedCategories] = useState<ReportCategory[]>(['Water & Drainage']);
+  const [deptFieldErrors, setDeptFieldErrors] = useState<Record<string, string>>({});
+  const [deptSaving, setDeptSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
   const load = async () => {
     try {
@@ -260,17 +311,32 @@ export function AdminDepartmentsPage() {
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (deptSaving) return;
+    const errs = validateDepartmentForm({
+      code,
+      name,
+      headName,
+      email,
+      phone,
+      description,
+      categoriesCovered: selectedCategories,
+    });
+    setDeptFieldErrors(errs);
+    if (Object.keys(errs).length > 0) return;
+
+    setDeptSaving(true);
     setError(null);
+    setNotice(null);
     try {
       await apiRequest('/admin/departments', {
         method: 'POST',
         body: JSON.stringify({
-          code,
-          name,
-          description,
-          headName,
-          email,
-          phone,
+          code: code.trim().toUpperCase(),
+          name: name.trim(),
+          description: description.trim(),
+          headName: headName.trim(),
+          email: email.trim(),
+          phone: phone.trim(),
           categoriesCovered: selectedCategories,
         }),
       });
@@ -280,9 +346,14 @@ export function AdminDepartmentsPage() {
       setEmail('');
       setPhone('');
       setDescription('');
+      setDeptFieldErrors({});
+      setNotice('Department configuration saved.');
       await load();
     } catch (e) {
+      setDeptFieldErrors((prev) => ({ ...prev, ...extractFieldErrors(e) }));
       setError(e instanceof ApiError ? e.message : 'Unable to save department.');
+    } finally {
+      setDeptSaving(false);
     }
   };
 
@@ -300,81 +371,101 @@ export function AdminDepartmentsPage() {
       </div>
 
       {error && <ErrorAlert message={error} />}
+      {notice && <SuccessAlert message={notice} />}
 
-      <form onSubmit={handleSave} className="rounded-lg border border-slate-200 bg-white p-5 space-y-3">
+      <form noValidate onSubmit={handleSave} className="rounded-lg border border-slate-200 bg-white p-5 space-y-3">
         <div className="flex items-center gap-2 text-sm font-semibold text-[#0F2537]">
           <Building2 className="w-4 h-4 text-[#0F766E]" />
           Add or Update Department
         </div>
         <div className="grid sm:grid-cols-3 gap-3">
-          <input
-            type="text"
-            required
-            placeholder="Code (e.g. PHE)"
-            value={code}
-            onChange={(e) => setCode(e.target.value)}
-            className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
-          />
-          <input
-            type="text"
-            required
-            placeholder="Department name"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
-          />
-          <input
-            type="text"
-            required
-            placeholder="Department head"
-            value={headName}
-            onChange={(e) => setHeadName(e.target.value)}
-            className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
-          />
-          <input
-            type="email"
-            required
-            placeholder="desk@municipal.gov"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
-          />
-          <input
-            type="text"
-            required
-            placeholder="Contact phone / helpline"
-            value={phone}
-            onChange={(e) => setPhone(e.target.value)}
-            className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
-          />
-          <input
-            type="text"
-            required
-            placeholder="Scope summary"
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
-          />
+          <div>
+            <input
+              type="text"
+              placeholder="Code (e.g. PHE)"
+              value={code}
+              onChange={(e) => setCode(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+            />
+            <FieldError message={deptFieldErrors.code} />
+          </div>
+          <div>
+            <input
+              type="text"
+              placeholder="Department name"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+            />
+            <FieldError message={deptFieldErrors.name} />
+          </div>
+          <div>
+            <input
+              type="text"
+              placeholder="Department head"
+              value={headName}
+              onChange={(e) => setHeadName(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+            />
+            <FieldError message={deptFieldErrors.headName} />
+          </div>
+          <div>
+            <input
+              type="email"
+              placeholder="desk@municipal.gov"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+            />
+            <FieldError message={deptFieldErrors.email} />
+          </div>
+          <div>
+            <input
+              type="text"
+              placeholder="Contact phone / helpline"
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+            />
+            <FieldError message={deptFieldErrors.phone} />
+          </div>
+          <div>
+            <input
+              type="text"
+              placeholder="Scope summary"
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+            />
+            <FieldError message={deptFieldErrors.description} />
+          </div>
         </div>
-        <div className="flex flex-wrap gap-1.5">
-          {REPORT_CATEGORIES.map((cat) => {
-            const active = selectedCategories.includes(cat);
-            return (
-              <button
-                key={cat}
-                type="button"
-                onClick={() => toggleCat(cat)}
-                className={`rounded-md border px-2.5 py-1 text-[11px] font-medium ${
-                  active ? 'bg-[#0F766E] text-white border-[#0F766E]' : 'bg-white text-slate-600 border-slate-300'
-                }`}
-              >
-                {cat}
-              </button>
-            );
-          })}
+        <div>
+          <div className="flex flex-wrap gap-1.5">
+            {REPORT_CATEGORIES.map((cat) => {
+              const active = selectedCategories.includes(cat);
+              return (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => toggleCat(cat)}
+                  className={`rounded-md border px-2.5 py-1 text-[11px] font-medium ${
+                    active ? 'bg-[#0F766E] text-white border-[#0F766E]' : 'bg-white text-slate-600 border-slate-300'
+                  }`}
+                >
+                  {cat}
+                </button>
+              );
+            })}
+          </div>
+          <FieldError message={deptFieldErrors.categories} />
         </div>
-        <button type="submit" className="rounded-lg bg-[#0F2537] px-4 py-2 text-xs font-medium text-white">
-          Save Department
+        <button
+          type="submit"
+          disabled={deptSaving}
+          className="rounded-lg bg-[#0F2537] px-4 py-2 text-xs font-medium text-white disabled:opacity-50"
+        >
+          {deptSaving ? 'Saving…' : 'Save Department'}
         </button>
       </form>
 
@@ -587,6 +678,8 @@ export function AdminAuditLogsPage() {
 
 export function AdminSettingsPage() {
   const [settings, setSettings] = useState<SystemSettings | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
 
@@ -598,7 +691,20 @@ export function AdminSettingsPage() {
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!settings) return;
+    if (!settings || saving) return;
+    const errs: Record<string, string> = {};
+    const pErr = validateRequiredText(settings.platformName, 'Platform display name', 3, 140);
+    const rErr = validateNumericRange(settings.autoClusterRadiusMeters, 'Cluster radius', 100, 5000, true);
+    const wErr = validateNumericRange(settings.autoClusterWindowHours, 'Clustering window', 1, 336, true);
+    const nErr = validateRequiredText(settings.responsibleAiNotice, 'Responsible AI notice', 10, 500);
+    if (pErr) errs.platformName = pErr;
+    if (rErr) errs.autoClusterRadiusMeters = rErr;
+    if (wErr) errs.autoClusterWindowHours = wErr;
+    if (nErr) errs.responsibleAiNotice = nErr;
+    setFieldErrors(errs);
+    if (Object.keys(errs).length > 0) return;
+
+    setSaving(true);
     setError(null);
     setSaved(false);
     try {
@@ -607,9 +713,13 @@ export function AdminSettingsPage() {
         body: JSON.stringify(settings),
       });
       setSettings(data.settings);
+      setFieldErrors({});
       setSaved(true);
     } catch (e) {
+      setFieldErrors((prev) => ({ ...prev, ...extractFieldErrors(e) }));
       setError(e instanceof ApiError ? e.message : 'Unable to save settings.');
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -624,59 +734,59 @@ export function AdminSettingsPage() {
       </div>
 
       {error && <ErrorAlert message={error} />}
-      {saved && (
-        <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2 text-xs text-emerald-800">
-          Governance settings saved.
-        </div>
-      )}
+      {saved && <SuccessAlert message="Governance settings saved." />}
 
       {settings && (
-        <form onSubmit={handleSave} className="rounded-lg border border-slate-200 bg-white p-5 space-y-4">
+        <form noValidate onSubmit={handleSave} className="rounded-lg border border-slate-200 bg-white p-5 space-y-4">
           <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">Platform Display Name</label>
+            <label htmlFor="settings-platform-name" className="block text-xs font-medium text-slate-700 mb-1">Platform Display Name</label>
             <input
+              id="settings-platform-name"
               type="text"
               value={settings.platformName}
               onChange={(e) => setSettings({ ...settings, platformName: e.target.value })}
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
             />
+            <FieldError message={fieldErrors.platformName} />
           </div>
           <div className="grid sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">DBSCAN Cluster Radius (meters)</label>
+              <label htmlFor="settings-radius" className="block text-xs font-medium text-slate-700 mb-1">DBSCAN Cluster Radius (meters)</label>
               <input
+                id="settings-radius"
                 type="number"
-                min={100}
-                max={5000}
                 value={settings.autoClusterRadiusMeters}
                 onChange={(e) =>
-                  setSettings({ ...settings, autoClusterRadiusMeters: Number(e.target.value) || 500 })
+                  setSettings({ ...settings, autoClusterRadiusMeters: Number(e.target.value) })
                 }
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
               />
+              <FieldError message={fieldErrors.autoClusterRadiusMeters} />
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Clustering Window (hours)</label>
+              <label htmlFor="settings-window" className="block text-xs font-medium text-slate-700 mb-1">Clustering Window (hours)</label>
               <input
+                id="settings-window"
                 type="number"
-                min={1}
-                max={336}
                 value={settings.autoClusterWindowHours}
                 onChange={(e) =>
-                  setSettings({ ...settings, autoClusterWindowHours: Number(e.target.value) || 72 })
+                  setSettings({ ...settings, autoClusterWindowHours: Number(e.target.value) })
                 }
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
               />
+              <FieldError message={fieldErrors.autoClusterWindowHours} />
             </div>
           </div>
           <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">Responsible AI Charter Notice</label>
+            <label htmlFor="settings-notice" className="block text-xs font-medium text-slate-700 mb-1">Responsible AI Charter Notice</label>
             <textarea
+              id="settings-notice"
               rows={3}
               value={settings.responsibleAiNotice}
               onChange={(e) => setSettings({ ...settings, responsibleAiNotice: e.target.value })}
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
             />
+            <FieldError message={fieldErrors.responsibleAiNotice} />
           </div>
           <label className="flex items-center gap-2 text-xs text-slate-700">
             <input
@@ -686,8 +796,12 @@ export function AdminSettingsPage() {
             />
             Allow public citizen self-registration
           </label>
-          <button type="submit" className="rounded-lg bg-[#0F2537] px-4 py-2 text-xs font-medium text-white">
-            Save Configuration
+          <button
+            type="submit"
+            disabled={saving}
+            className="rounded-lg bg-[#0F2537] px-4 py-2 text-xs font-medium text-white disabled:opacity-50"
+          >
+            {saving ? 'Saving…' : 'Save Configuration'}
           </button>
         </form>
       )}

@@ -35,6 +35,7 @@ import type {
 } from './database.js';
 import type { ScipPostgresPool } from './postgres.js';
 import { REQUIRED_SCIP_TABLES, runPostgresMigrations } from './postgresMigrations.js';
+import type { OtpChannel, OtpChallengeRecord } from '../security/otpVerification.js';
 import {
   DEFAULT_SYSTEM_SETTINGS,
   SEED_AUDIT_LOGS,
@@ -119,7 +120,7 @@ export class PostgresScipStore implements ScipStore {
     const presentTablesCount = REQUIRED_SCIP_TABLES.filter((t) => existing.has(t)).length;
     const missingTables = REQUIRED_SCIP_TABLES.filter((t) => !existing.has(t));
     return {
-      ok: schemaVersion >= 5 && missingTables.length === 0,
+      ok: schemaVersion >= 6 && missingTables.length === 0,
       engine: 'postgres',
       schemaVersion,
       presentTablesCount,
@@ -186,6 +187,7 @@ export class PostgresScipStore implements ScipStore {
       'ai_messages',
       'citizen_response_drafts',
       'official_responses',
+      'verification_challenges',
     ] as const;
 
     const out: Record<string, number> = {};
@@ -598,6 +600,8 @@ export class PostgresScipStore implements ScipStore {
          department_name = EXCLUDED.department_name,
          phone = EXCLUDED.phone,
          status = EXCLUDED.status,
+         email_verified = EXCLUDED.email_verified,
+         phone_verified = EXCLUDED.phone_verified,
          preferred_language = EXCLUDED.preferred_language,
          password_hash = EXCLUDED.password_hash,
          token_not_before_ms = EXCLUDED.token_not_before_ms,
@@ -1727,10 +1731,27 @@ export class PostgresScipStore implements ScipStore {
          title = EXCLUDED.title,
          description = EXCLUDED.description,
          category_name = EXCLUDED.category_name,
+         subcategory = EXCLUDED.subcategory,
+         location_name = EXCLUDED.location_name,
+         latitude = EXCLUDED.latitude,
+         longitude = EXCLUDED.longitude,
          status_key = EXCLUDED.status_key,
          urgency_key = EXCLUDED.urgency_key,
          incident_id = EXCLUDED.incident_id,
          images_json = EXCLUDED.images_json,
+         state_id = EXCLUDED.state_id,
+         district_id = EXCLUDED.district_id,
+         sub_district_id = EXCLUDED.sub_district_id,
+         block_id = EXCLUDED.block_id,
+         locality_id = EXCLUDED.locality_id,
+         pin_code = EXCLUDED.pin_code,
+         location_source_key = EXCLUDED.location_source_key,
+         location_accuracy_meters = EXCLUDED.location_accuracy_meters,
+         address = EXCLUDED.address,
+         landmark = EXCLUDED.landmark,
+         geographic_confidence = EXCLUDED.geographic_confidence,
+         evidence_confidence = EXCLUDED.evidence_confidence,
+         data_integrity_status = EXCLUDED.data_integrity_status,
          updated_at = EXCLUDED.updated_at`,
       [
         r.id,
@@ -2466,5 +2487,67 @@ export class PostgresScipStore implements ScipStore {
        WHERE id = 'SRC-ANDROID'`,
       [now, syncedCount]
     );
+  }
+
+  public async createVerificationChallenge(record: OtpChallengeRecord): Promise<void> {
+    await this.pg.query(
+      `INSERT INTO verification_challenges (
+         id, user_id, channel, target_masked, code_hash, attempts, max_attempts,
+         expires_at, resend_available_at, consumed_at, created_at
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+      [
+        record.id,
+        record.userId,
+        record.channel,
+        record.targetMasked,
+        record.codeHash,
+        record.attempts,
+        record.maxAttempts,
+        record.expiresAt,
+        record.resendAvailableAt,
+        record.consumedAt,
+        record.createdAt,
+      ]
+    );
+  }
+
+  public async getLatestVerificationChallenge(userId: string, channel: OtpChannel): Promise<OtpChallengeRecord | null> {
+    const res = await this.pg.query(
+      `SELECT * FROM verification_challenges
+       WHERE user_id = $1 AND channel = $2
+       ORDER BY created_at DESC LIMIT 1`,
+      [userId, channel]
+    );
+    const row = res.rows[0];
+    if (!row) return null;
+    return {
+      id: String(row.id),
+      userId: String(row.user_id),
+      channel: row.channel === 'sms' ? 'sms' : 'email',
+      targetMasked: String(row.target_masked),
+      codeHash: String(row.code_hash),
+      attempts: Number(row.attempts),
+      maxAttempts: Number(row.max_attempts),
+      expiresAt: String(row.expires_at),
+      resendAvailableAt: String(row.resend_available_at),
+      consumedAt: row.consumed_at ? String(row.consumed_at) : null,
+      createdAt: String(row.created_at),
+    };
+  }
+
+  public async incrementVerificationAttempt(id: string): Promise<number> {
+    const res = await this.pg.query<{ attempts: number }>(
+      'UPDATE verification_challenges SET attempts = attempts + 1 WHERE id = $1 RETURNING attempts',
+      [id]
+    );
+    return Number(res.rows[0]?.attempts ?? 1);
+  }
+
+  public async consumeVerificationChallenge(id: string, consumedAt: string): Promise<boolean> {
+    const res = await this.pg.query(
+      'UPDATE verification_challenges SET consumed_at = $1 WHERE id = $2 AND consumed_at IS NULL RETURNING id',
+      [consumedAt, id]
+    );
+    return res.rows.length > 0;
   }
 }

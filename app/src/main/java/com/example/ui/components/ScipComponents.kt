@@ -64,16 +64,28 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.text.input.KeyboardType
 import com.example.R
 import com.example.data.SeedData
 import com.example.model.AppLanguage
 import com.example.model.IncidentPriority
+import com.example.model.Report
+import com.example.model.ReportCategory
 import com.example.model.ReportStatus
 import com.example.model.ScipStrings
 import com.example.model.UrgencyLevel
 import com.example.model.User
 import com.example.ui.ReportInspectionBundle
 import com.example.ui.theme.ScipColors
+import com.example.validation.ScipValidators
 
 @Composable
 fun TricolorHairlineBar(modifier: Modifier = Modifier) {
@@ -457,6 +469,19 @@ fun ReportDetailBottomSheet(
     bundle: ReportInspectionBundle,
     language: AppLanguage,
     canWithdraw: Boolean,
+    canEdit: Boolean = canWithdraw,
+    isSubmitting: Boolean = false,
+    onEdit: (
+        reportId: String,
+        title: String,
+        description: String,
+        category: ReportCategory,
+        urgency: UrgencyLevel,
+        locationName: String,
+        latitude: Double,
+        longitude: Double,
+        pinCode: String?
+    ) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
     onWithdraw: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -464,6 +489,7 @@ fun ReportDetailBottomSheet(
     val analysis = bundle.analysis
     val risk = bundle.riskScore
     val civic = bundle.civicIntelligence
+    var showEditDialog by remember(report.id, report.updatedAt) { mutableStateOf(false) }
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
@@ -628,11 +654,24 @@ fun ReportDetailBottomSheet(
                 color = MaterialTheme.colorScheme.secondary
             )
 
+            if (canEdit && ScipValidators.isReportEditable(report.status)) {
+                OutlinedButton(
+                    enabled = !isSubmitting,
+                    onClick = { showEditDialog = true },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("edit_report_button")
+                ) {
+                    Icon(Icons.Default.Edit, contentDescription = stringResource(R.string.cd_edit_report), modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Edit Grievance")
+                }
+            }
+
             if (canWithdraw && report.status != ReportStatus.RESOLVED && report.status != ReportStatus.CLOSED) {
                 OutlinedButton(
+                    enabled = !isSubmitting,
                     onClick = { onWithdraw(report.id) },
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = ScipColors.CriticalCrimson),
-                    modifier = Modifier.fillMaxWidth().testTag("withdraw_report_button")
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("withdraw_report_button")
                 ) {
                     Icon(Icons.Default.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
@@ -642,11 +681,262 @@ fun ReportDetailBottomSheet(
 
             Button(
                 onClick = onDismiss,
-                modifier = Modifier.fillMaxWidth().testTag("close_report_detail_button")
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("close_report_detail_button")
             ) {
                 Text("Close")
             }
             Spacer(Modifier.height(16.dp))
         }
     }
+
+    if (showEditDialog) {
+        EditReportDialog(
+            report = report,
+            isSubmitting = isSubmitting,
+            onDismiss = { showEditDialog = false },
+            onSave = { title, desc, cat, urg, locName, lat, lng, pin ->
+                onEdit(report.id, title, desc, cat, urg, locName, lat, lng, pin)
+                showEditDialog = false
+            }
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun EditReportDialog(
+    report: Report,
+    isSubmitting: Boolean,
+    onDismiss: () -> Unit,
+    onSave: (
+        title: String,
+        description: String,
+        category: ReportCategory,
+        urgency: UrgencyLevel,
+        locationName: String,
+        latitude: Double,
+        longitude: Double,
+        pinCode: String?
+    ) -> Unit
+) {
+    var title by remember(report.id) { mutableStateOf(report.title) }
+    var description by remember(report.id) { mutableStateOf(report.description) }
+    var category by remember(report.id) { mutableStateOf(report.category) }
+    var urgency by remember(report.id) { mutableStateOf(report.urgency) }
+    var locationName by remember(report.id) { mutableStateOf(report.locationName) }
+    var pinCode by remember(report.id) { mutableStateOf(report.pinCode.orEmpty()) }
+    var latText by remember(report.id) { mutableStateOf(report.latitude.toString()) }
+    var lngText by remember(report.id) { mutableStateOf(report.longitude.toString()) }
+
+    var errors by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var titleFocused by remember { mutableStateOf(false) }
+    var descFocused by remember { mutableStateOf(false) }
+    var locFocused by remember { mutableStateOf(false) }
+    var pinFocused by remember { mutableStateOf(false) }
+    var coordFocused by remember { mutableStateOf(false) }
+
+    fun validateAll(): Boolean {
+        val lat = latText.trim().toDoubleOrNull()
+        val lng = lngText.trim().toDoubleOrNull()
+        val nextErrors = ScipValidators.validateReportEditInput(
+            report = report,
+            title = title,
+            description = description,
+            locationName = locationName,
+            latitude = lat,
+            longitude = lng,
+            pinCode = pinCode
+        )
+        errors = nextErrors
+        return nextErrors.isEmpty()
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Edit Report ${report.id}") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = {
+                        title = it
+                        if (errors.containsKey("title")) {
+                            errors = errors - "title" + listOfNotNull(ScipValidators.validateReportTitle(it)?.let { e -> "title" to e })
+                        }
+                    },
+                    label = { Text("Headline *") },
+                    isError = errors.containsKey("title"),
+                    supportingText = errors["title"]?.let { msg -> { Text(msg) } },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onFocusChanged { fs ->
+                            if (fs.isFocused) titleFocused = true
+                            else if (titleFocused) {
+                                val err = ScipValidators.validateReportTitle(title)
+                                errors = if (err != null) errors + ("title" to err) else errors - "title"
+                            }
+                        }
+                        .testTag("edit_report_title_input")
+                )
+                OutlinedTextField(
+                    value = description,
+                    onValueChange = {
+                        description = it
+                        if (errors.containsKey("description")) {
+                            val err = ScipValidators.validateReportDescription(it)
+                            errors = if (err != null) errors + ("description" to err) else errors - "description"
+                        }
+                    },
+                    label = { Text("Detailed Observation *") },
+                    isError = errors.containsKey("description"),
+                    supportingText = errors["description"]?.let { msg -> { Text(msg) } },
+                    minLines = 3,
+                    maxLines = 5,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onFocusChanged { fs ->
+                            if (fs.isFocused) descFocused = true
+                            else if (descFocused) {
+                                val err = ScipValidators.validateReportDescription(description)
+                                errors = if (err != null) errors + ("description" to err) else errors - "description"
+                            }
+                        }
+                        .testTag("edit_report_description_input")
+                )
+                Text("Category", style = MaterialTheme.typography.labelLarge)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ReportCategory.entries.forEach { cat ->
+                        FilterChip(
+                            selected = category == cat,
+                            onClick = { category = cat },
+                            label = { Text(cat.code, style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
+                }
+                Text("Urgency", style = MaterialTheme.typography.labelLarge)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    UrgencyLevel.entries.forEach { lvl ->
+                        FilterChip(
+                            selected = urgency == lvl,
+                            onClick = { urgency = lvl },
+                            label = { Text(lvl.name, style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = locationName,
+                    onValueChange = { locationName = it },
+                    label = { Text("Location Name *") },
+                    isError = errors.containsKey("locationName"),
+                    supportingText = errors["locationName"]?.let { msg -> { Text(msg) } },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onFocusChanged { fs ->
+                            if (fs.isFocused) locFocused = true
+                            else if (locFocused) {
+                                val err = ScipValidators.validateLocationName(locationName)
+                                errors = if (err != null) errors + ("locationName" to err) else errors - "locationName"
+                            }
+                        }
+                        .testTag("edit_report_location_input")
+                )
+                OutlinedTextField(
+                    value = pinCode,
+                    onValueChange = { if (it.length <= 6) pinCode = it.filter(Char::isDigit) },
+                    label = { Text("PIN Code (6-digit)") },
+                    isError = errors.containsKey("pinCode"),
+                    supportingText = errors["pinCode"]?.let { msg -> { Text(msg) } },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onFocusChanged { fs ->
+                            if (fs.isFocused) pinFocused = true
+                            else if (pinFocused) {
+                                val err = ScipValidators.validatePinCode(pinCode)
+                                errors = if (err != null) errors + ("pinCode" to err) else errors - "pinCode"
+                            }
+                        }
+                        .testTag("edit_report_pincode_input")
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = latText,
+                        onValueChange = { latText = it },
+                        label = { Text("Latitude") },
+                        isError = errors.containsKey("coordinates"),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier
+                            .weight(1f)
+                            .onFocusChanged { fs ->
+                                if (fs.isFocused) coordFocused = true
+                                else if (coordFocused) {
+                                    val err = ScipValidators.validateCoordinates(latText.toDoubleOrNull(), lngText.toDoubleOrNull())
+                                    errors = if (err != null) errors + ("coordinates" to err) else errors - "coordinates"
+                                }
+                            }
+                            .testTag("edit_report_lat_input")
+                    )
+                    OutlinedTextField(
+                        value = lngText,
+                        onValueChange = { lngText = it },
+                        label = { Text("Longitude") },
+                        isError = errors.containsKey("coordinates"),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier
+                            .weight(1f)
+                            .onFocusChanged { fs ->
+                                if (fs.isFocused) coordFocused = true
+                                else if (coordFocused) {
+                                    val err = ScipValidators.validateCoordinates(latText.toDoubleOrNull(), lngText.toDoubleOrNull())
+                                    errors = if (err != null) errors + ("coordinates" to err) else errors - "coordinates"
+                                }
+                            }
+                            .testTag("edit_report_lng_input")
+                    )
+                }
+                errors["coordinates"]?.let { msg ->
+                    Text(msg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
+                errors["status"]?.let { msg ->
+                    Text(msg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = !isSubmitting,
+                onClick = {
+                    if (validateAll()) {
+                        onSave(
+                            title.trim(),
+                            description.trim(),
+                            category,
+                            urgency,
+                            locationName.trim(),
+                            latText.trim().toDouble(),
+                            lngText.trim().toDouble(),
+                            pinCode.trim().ifEmpty { null }
+                        )
+                    }
+                },
+                modifier = Modifier.heightIn(min = 48.dp).testTag("save_report_edit_button")
+            ) {
+                Text("Save Changes")
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) { Text("Cancel") }
+        }
+    )
 }

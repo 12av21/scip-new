@@ -17,6 +17,7 @@
     <string name="cd_clear_search">Clear search filter</string>
     <string name="cd_inspection_photo">Attached grievance photo preview</string>
     <string name="cd_close">Close dialog</string>
+    <string name="cd_edit_report">Edit grievance report</string>
     <string name="cd_backend_sync">Open backend synchronization panel</string>
     <string name="sync_sheet_title">SCIP Backend Sync</string>
     <string name="sync_security_hint_debug">Tokens are kept strictly in memory. HTTPS is required for remote servers; debug builds allow HTTP only for 10.0.2.2, 127.0.0.1, and localhost.</string>

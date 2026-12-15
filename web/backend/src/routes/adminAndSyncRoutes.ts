@@ -1,91 +1,25 @@
 import crypto from 'node:crypto';
 import { Router, type RequestHandler } from 'express';
-import { z } from 'zod';
 import { isValidPinCode } from '../ai/indiaCivicIntelligence.js';
 import type { ScipIntelligenceService } from '../ai/intelligenceService.js';
 import type { ScipStore } from '../db/store.js';
 import type { Report, ReportCategory, UrgencyLevel, User, UserRole } from '../models/types.js';
-import { asyncHandler, type AuthenticatedRequest, hashPassword, isSafeUploadUrl } from '../security/auth.js';
-
-const CreateUserSchema = z.object({
-  name: z.string().trim().min(2).max(100),
-  email: z.string().trim().email(),
-  role: z.enum(['citizen', 'officer', 'dept_officer', 'analyst', 'authority', 'admin']),
-  departmentId: z.string().nullable().optional(),
-  phone: z.string().max(24).nullable().optional(),
-  password: z.string().min(8).max(128),
-});
-
-const UpdateUserSchema = z.object({
-  role: z.enum(['citizen', 'officer', 'dept_officer', 'analyst', 'authority', 'admin']).optional(),
-  departmentId: z.string().nullable().optional(),
-  status: z.enum(['active', 'suspended']).optional(),
-  password: z.string().min(8).max(128).optional(),
-});
-
-const CreateDeptSchema = z.object({
-  code: z.string().trim().min(2).max(10),
-  name: z.string().trim().min(3).max(120),
-  description: z.string().trim().min(5).max(500),
-  headName: z.string().trim().min(2).max(100),
-  email: z.string().trim().email(),
-  phone: z.string().trim().min(4).max(30),
-  categoriesCovered: z.array(z.string()).default([]),
-});
-
-const UpdateSettingsSchema = z.object({
-  platformName: z.string().trim().min(3).max(140).optional(),
-  responsibleAiNotice: z.string().trim().min(10).max(500).optional(),
-  autoClusterRadiusMeters: z.number().int().min(100).max(5000).optional(),
-  autoClusterWindowHours: z.number().int().min(1).max(336).optional(),
-  allowCitizenRegistration: z.boolean().optional(),
-});
-
-const AndroidSyncPushSchema = z.object({
-  deviceId: z.string().trim().min(3).max(100),
-  idempotencyKey: z.string().trim().min(4).max(128).optional(),
-  withdrawnIds: z.array(z.string().trim().min(3).max(60)).max(50).default([]),
-  reports: z
-    .array(
-      z.object({
-        id: z.string().trim().min(3).max(60),
-        title: z.string().trim().min(5).max(160),
-        description: z.string().trim().min(12).max(3000),
-        category: z.enum([
-          'Water & Drainage',
-          'Roads & Traffic',
-          'Public Sanitation',
-          'Power & Lighting',
-          'Parks & Environment',
-          'Structural Safety',
-          'Public Health',
-          'Noise & Disturbance',
-        ]),
-        locationName: z.string().trim().min(2).max(160),
-        latitude: z.number().min(-90).max(90),
-        longitude: z.number().min(-180).max(180),
-        urgency: z.enum(['low', 'medium', 'high', 'critical']),
-        pinCode: z.string().trim().nullable().optional(),
-        images: z
-          .array(z.string().trim().max(240).refine(isSafeUploadUrl, 'Image URL must reference a validated /uploads/ file.'))
-          .max(4)
-          .optional(),
-        locationSource: z.enum(['gps', 'manual_map', 'geocoded', 'preset', 'unverified']).default('gps'),
-        createdAt: z.string().optional(),
-        clientUpdatedAt: z.string().optional(),
-      })
-    )
-    .max(50)
-    .default([]),
-});
-
-function isValidIsoTimestamp(value: string): boolean {
-  if (!value) return true;
-  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/.test(value)) {
-    return false;
-  }
-  return !Number.isNaN(Date.parse(value));
-}
+import { asyncHandler, type AuthenticatedRequest, hashPassword } from '../security/auth.js';
+import {
+  AndroidSyncPushSchema,
+  assessLocationEvidence,
+  AuditLogsQuerySchema,
+  CreateDeptSchema,
+  CreateUserSchema,
+  formatZodError,
+  IdParamSchema,
+  isValidIsoTimestamp,
+  maskEmail,
+  SyncPullQuerySchema,
+  ToggleDataSourceSchema,
+  UpdateSettingsSchema,
+  UpdateUserSchema,
+} from '../validation/schemas.js';
 
 export function createAdminRoutes(params: {
   db: ScipStore;
@@ -108,7 +42,7 @@ export function createAdminRoutes(params: {
     asyncHandler(async (req: AuthenticatedRequest, res) => {
       const parsed = CreateUserSchema.safeParse(req.body);
       if (!parsed.success) {
-        res.status(400).json({ error: 'Invalid operator user payload.', details: parsed.error.flatten() });
+        res.status(400).json({ error: 'Invalid operator user payload.', details: formatZodError(parsed.error) });
         return;
       }
 
@@ -140,8 +74,8 @@ export function createAdminRoutes(params: {
         departmentName: dept?.name ?? null,
         phone: parsed.data.phone ?? null,
         status: 'active',
-        emailVerified: true,
-        phoneVerified: Boolean(parsed.data.phone),
+        emailVerified: false,
+        phoneVerified: false,
         preferredLanguage: 'EN',
         createdAt: now,
         updatedAt: now,
@@ -155,9 +89,9 @@ export function createAdminRoutes(params: {
           module: 'admin',
           recordId: user.id,
           userId: req.user!.id,
-          userEmail: req.user!.email,
+          userEmail: maskEmail(req.user!.email),
           userRole: 'admin',
-          details: `Created user ${user.email} with role ${user.role}`,
+          details: `Created user ${maskEmail(user.email)} with role ${user.role}`,
           timestamp: now,
         });
       });
@@ -169,7 +103,12 @@ export function createAdminRoutes(params: {
   router.patch(
     '/users/:id',
     asyncHandler(async (req: AuthenticatedRequest, res) => {
-      const target = await db.getUserById(String(req.params.id));
+      const parsedParam = IdParamSchema.safeParse(req.params);
+      if (!parsedParam.success) {
+        res.status(400).json({ error: 'Invalid user ID format.' });
+        return;
+      }
+      const target = await db.getUserById(parsedParam.data.id);
       if (!target) {
         res.status(404).json({ error: 'User not found.' });
         return;
@@ -177,7 +116,7 @@ export function createAdminRoutes(params: {
 
       const parsed = UpdateUserSchema.safeParse(req.body);
       if (!parsed.success) {
-        res.status(400).json({ error: 'Invalid user update payload.' });
+        res.status(400).json({ error: 'Invalid user update payload.', details: formatZodError(parsed.error) });
         return;
       }
 
@@ -237,9 +176,9 @@ export function createAdminRoutes(params: {
           module: 'admin',
           recordId: updated.id,
           userId: req.user!.id,
-          userEmail: req.user!.email,
+          userEmail: maskEmail(req.user!.email),
           userRole: 'admin',
-          details: `Updated ${updated.email}: role=${updated.role}, status=${updated.status}${parsed.data.password ? ' (password rotated, sessions revoked)' : ''}`,
+          details: `Updated ${maskEmail(updated.email)}: role=${updated.role}, status=${updated.status}${parsed.data.password ? ' (password rotated, sessions revoked)' : ''}`,
           timestamp: now,
         });
       });
@@ -253,7 +192,7 @@ export function createAdminRoutes(params: {
     asyncHandler(async (req: AuthenticatedRequest, res) => {
       const parsed = CreateDeptSchema.safeParse(req.body);
       if (!parsed.success) {
-        res.status(400).json({ error: 'Invalid department payload.' });
+        res.status(400).json({ error: 'Invalid department payload.', details: formatZodError(parsed.error) });
         return;
       }
 
@@ -279,7 +218,7 @@ export function createAdminRoutes(params: {
           module: 'admin',
           recordId: dept.id,
           userId: req.user!.id,
-          userEmail: req.user!.email,
+          userEmail: maskEmail(req.user!.email),
           userRole: 'admin',
           details: `Added/updated department ${dept.code} (${dept.name})`,
           timestamp: now,
@@ -300,22 +239,32 @@ export function createAdminRoutes(params: {
   router.patch(
     '/data-sources/:id',
     asyncHandler(async (req: AuthenticatedRequest, res) => {
-      const status = req.body?.status === 'active' ? 'active' : req.body?.status === 'paused' ? 'paused' : null;
-      if (!status) {
-        res.status(400).json({ error: 'Status must be active or paused.' });
+      const parsedParam = IdParamSchema.safeParse(req.params);
+      if (!parsedParam.success) {
+        res.status(400).json({ error: 'Invalid data source ID format.' });
+        return;
+      }
+      const parsedBody = ToggleDataSourceSchema.safeParse(req.body);
+      if (!parsedBody.success) {
+        res.status(400).json({ error: 'Status must be active or paused.', details: formatZodError(parsedBody.error) });
+        return;
+      }
+      const existing = (await db.listDataSources()).find((s) => s.id === parsedParam.data.id);
+      if (!existing) {
+        res.status(404).json({ error: 'Data source not found.' });
         return;
       }
       await db.withTransaction(async () => {
-        await db.toggleDataSource(String(req.params.id), status);
+        await db.toggleDataSource(existing.id, parsedBody.data.status);
         await db.insertAuditLog({
           id: `AUD-${Date.now()}-${crypto.randomInt(100, 999)}`,
           action: 'DATA_SOURCE_TOGGLED',
           module: 'admin',
-          recordId: String(req.params.id),
+          recordId: existing.id,
           userId: req.user!.id,
-          userEmail: req.user!.email,
+          userEmail: maskEmail(req.user!.email),
           userRole: 'admin',
-          details: `Set data source ${req.params.id} status -> ${status}`,
+          details: `Set data source ${existing.id} status -> ${parsedBody.data.status}`,
           timestamp: new Date().toISOString(),
         });
       });
@@ -326,7 +275,12 @@ export function createAdminRoutes(params: {
   router.get(
     '/audit-logs',
     asyncHandler(async (req, res) => {
-      const limit = Math.min(250, Math.max(10, Number(req.query.limit) || 100));
+      const parsedQuery = AuditLogsQuerySchema.safeParse(req.query);
+      if (!parsedQuery.success) {
+        res.status(400).json({ error: 'Invalid audit logs query parameters.', details: formatZodError(parsedQuery.error) });
+        return;
+      }
+      const limit = parsedQuery.data.limit ?? 100;
       res.json({ auditLogs: await db.listAuditLogs(limit) });
     })
   );
@@ -343,7 +297,7 @@ export function createAdminRoutes(params: {
     asyncHandler(async (req: AuthenticatedRequest, res) => {
       const parsed = UpdateSettingsSchema.safeParse(req.body);
       if (!parsed.success) {
-        res.status(400).json({ error: 'Invalid settings update.' });
+        res.status(400).json({ error: 'Invalid settings update.', details: formatZodError(parsed.error) });
         return;
       }
       const current = await db.getSystemSettings();
@@ -356,7 +310,7 @@ export function createAdminRoutes(params: {
           module: 'admin',
           recordId: 'core',
           userId: req.user!.id,
-          userEmail: req.user!.email,
+          userEmail: maskEmail(req.user!.email),
           userRole: 'admin',
           details: 'Updated system governance and clustering thresholds',
           timestamp: new Date().toISOString(),
@@ -396,12 +350,13 @@ export function createAndroidSyncRoutes(params: {
     '/pull',
     requireAuth,
     asyncHandler(async (req: AuthenticatedRequest, res) => {
-      const since = String(req.query.since ?? '').trim();
-      const deviceId = String(req.query.deviceId ?? '').trim();
-      if (!isValidIsoTimestamp(since)) {
-        res.status(400).json({ error: 'Invalid "since" cursor. Provide an ISO-8601 UTC timestamp.' });
+      const parsedQuery = SyncPullQuerySchema.safeParse(req.query);
+      if (!parsedQuery.success) {
+        res.status(400).json({ error: 'Invalid sync pull parameters.', details: formatZodError(parsedQuery.error) });
         return;
       }
+      const since = parsedQuery.data.since ?? '';
+      const deviceId = parsedQuery.data.deviceId ?? '';
 
       const actor = req.user!;
       const pulledAt = new Date().toISOString();
@@ -444,7 +399,7 @@ export function createAndroidSyncRoutes(params: {
       const actor = req.user!;
       const parsed = AndroidSyncPushSchema.safeParse(req.body);
       if (!parsed.success) {
-        res.status(400).json({ error: 'Invalid Android sync push batch.', details: parsed.error.flatten() });
+        res.status(400).json({ error: 'Invalid Android sync push batch.', details: formatZodError(parsed.error) });
         return;
       }
 
@@ -476,6 +431,17 @@ export function createAndroidSyncRoutes(params: {
             continue;
           }
 
+          const coordAssessment = assessLocationEvidence({
+            latitude: incoming.latitude,
+            longitude: incoming.longitude,
+            locationSource: incoming.locationSource,
+            accuracyMeters: incoming.locationAccuracyMeters,
+          });
+          if (!coordAssessment.valid) {
+            rejected.push({ id: incoming.id, reason: 'invalid_coordinates' });
+            continue;
+          }
+
           const existing = await db.getReportById(incoming.id);
           if (existing && existing.citizenId !== actor.id && actor.role !== 'admin') {
             rejected.push({ id: incoming.id, reason: 'forbidden_ownership' });
@@ -485,7 +451,7 @@ export function createAndroidSyncRoutes(params: {
               module: 'sync',
               recordId: incoming.id,
               userId: actor.id,
-              userEmail: actor.email,
+              userEmail: maskEmail(actor.email),
               userRole: actor.role,
               details: `Denied sync push overwrite of report ${incoming.id} owned by another user (device ${deviceId})`,
               timestamp: now,
@@ -509,7 +475,6 @@ export function createAndroidSyncRoutes(params: {
             continue;
           }
 
-          // Preserve original submitter ownership when an admin syncs an existing report
           const images = incoming.images ?? existing?.images ?? [];
           const report: Report = {
             id: incoming.id,
@@ -534,20 +499,12 @@ export function createAndroidSyncRoutes(params: {
             localityId: existing?.localityId ?? null,
             pinCode: incoming.pinCode ?? existing?.pinCode ?? null,
             locationSource: incoming.locationSource,
-            locationAccuracyMeters: existing?.locationAccuracyMeters ?? null,
-            address: existing?.address ?? null,
-            landmark: existing?.landmark ?? null,
-            geographicConfidence:
-              incoming.locationSource === 'gps'
-                ? 0.94
-                : incoming.locationSource === 'manual_map'
-                  ? 0.88
-                  : 0.72,
+            locationAccuracyMeters: incoming.locationAccuracyMeters ?? existing?.locationAccuracyMeters ?? null,
+            address: incoming.address ?? existing?.address ?? null,
+            landmark: incoming.landmark ?? existing?.landmark ?? null,
+            geographicConfidence: coordAssessment.geographicConfidence,
             evidenceConfidence: images.length > 0 ? 0.92 : 0.78,
-            dataIntegrityStatus:
-              incoming.locationSource === 'gps' || incoming.locationSource === 'manual_map'
-                ? 'verified'
-                : 'partial',
+            dataIntegrityStatus: coordAssessment.dataIntegrityStatus,
             createdAt: existing?.createdAt ?? incoming.createdAt ?? now,
             updatedAt: now,
           };
@@ -595,7 +552,7 @@ export function createAndroidSyncRoutes(params: {
               module: 'sync',
               recordId: wid,
               userId: actor.id,
-              userEmail: actor.email,
+              userEmail: maskEmail(actor.email),
               userRole: actor.role,
               details: `Denied sync withdrawal of report ${wid} by non-owner (device ${deviceId})`,
               timestamp: now,
@@ -621,7 +578,7 @@ export function createAndroidSyncRoutes(params: {
           module: 'sync',
           recordId: deviceId,
           userId: actor.id,
-          userEmail: actor.email,
+          userEmail: maskEmail(actor.email),
           userRole: actor.role,
           details: `Device ${deviceId}: accepted=${acceptedIds.length}, withdrawn=${withdrawnAcceptedIds.length}, conflicts=${conflicts.length}, rejected=${rejected.length}`,
           timestamp: now,

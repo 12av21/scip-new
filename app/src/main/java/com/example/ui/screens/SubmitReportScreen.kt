@@ -73,6 +73,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import coil.compose.AsyncImage
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.focus.onFocusChanged
 import com.example.R
 import com.example.ai.IndiaCivicIntelligenceEngine
 import com.example.data.SeedData
@@ -85,6 +87,7 @@ import com.example.ui.LiveAiSuggestion
 import com.example.ui.ScipUiState
 import com.example.ui.components.UrgencyBadge
 import com.example.ui.theme.ScipColors
+import com.example.validation.ScipValidators
 import com.google.android.gms.location.LocationServices
 
 private const val MAP_MIN_LAT = 28.605
@@ -112,6 +115,7 @@ fun SubmitReportScreen(
         localityId: String?,
         pinCode: String?,
         locationSource: LocationSource,
+        locationAccuracyMeters: Double?,
         address: String?,
         landmark: String?,
         images: List<String>
@@ -132,9 +136,18 @@ fun SubmitReportScreen(
     var pinCode by remember { mutableStateOf("110001") }
     var latitude by remember { mutableDoubleStateOf(28.6142) }
     var longitude by remember { mutableDoubleStateOf(77.2091) }
+    var latInput by remember { mutableStateOf("28.6142") }
+    var lngInput by remember { mutableStateOf("77.2091") }
     var locationSource by remember { mutableStateOf(LocationSource.PRESET) }
+    var locationAccuracyMeters by remember { mutableStateOf<Double?>(null) }
     var gpsStatusNote by remember { mutableStateOf<String?>(null) }
     var formError by remember { mutableStateOf<String?>(null) }
+    var fieldErrors by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var titleFocusedOnce by remember { mutableStateOf(false) }
+    var descFocusedOnce by remember { mutableStateOf(false) }
+    var locFocusedOnce by remember { mutableStateOf(false) }
+    var pinFocusedOnce by remember { mutableStateOf(false) }
+    var coordFocusedOnce by remember { mutableStateOf(false) }
 
     // Cascading Administrative Geography
     var selectedStateId by remember { mutableStateOf<String?>("IN-UT-DL") }
@@ -151,10 +164,21 @@ fun SubmitReportScreen(
         client.lastLocation
             .addOnSuccessListener { loc ->
                 if (loc != null) {
-                    latitude = loc.latitude
-                    longitude = loc.longitude
-                    locationSource = LocationSource.GPS
-                    gpsStatusNote = "GPS locked (${String.format("%.4f", loc.latitude)}, ${String.format("%.4f", loc.longitude)})"
+                    val acc = if (loc.hasAccuracy()) loc.accuracy.toDouble() else null
+                    val coordErr = ScipValidators.validateCoordinates(loc.latitude, loc.longitude, acc)
+                    if (coordErr != null) {
+                        gpsStatusNote = coordErr
+                    } else {
+                        latitude = loc.latitude
+                        longitude = loc.longitude
+                        latInput = String.format("%.5f", loc.latitude)
+                        lngInput = String.format("%.5f", loc.longitude)
+                        locationAccuracyMeters = acc
+                        locationSource = LocationSource.GPS
+                        fieldErrors = fieldErrors - "coordinates"
+                        gpsStatusNote = "GPS locked (${String.format("%.4f", loc.latitude)}, ${String.format("%.4f", loc.longitude)})" +
+                            (acc?.let { " • ±${it.toInt()}m" } ?: "")
+                    }
                 } else {
                     gpsStatusNote = "Device has no cached GPS fix yet. Tap map canvas to pin manually."
                 }
@@ -177,11 +201,34 @@ fun SubmitReportScreen(
     val photoPickerLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.PickMultipleVisualMedia(4)
     ) { uris ->
+        var photoValidationMsg: String? = null
         uris.forEach { uri ->
             val s = uri.toString()
             if (s !in selectedPhotoUris && selectedPhotoUris.size < 4) {
-                selectedPhotoUris.add(s)
+                val cr = context.contentResolver
+                val mime = cr.getType(uri)
+                val sizeBytes = runCatching {
+                    cr.openAssetFileDescriptor(uri, "r")?.use { it.length }
+                }.getOrNull()
+                val header = runCatching {
+                    cr.openInputStream(uri)?.use { stream ->
+                        val buf = ByteArray(12)
+                        val read = stream.read(buf)
+                        if (read > 0) buf.copyOf(read) else ByteArray(0)
+                    }
+                }.getOrNull()
+                val err = ScipValidators.validateImageAttachment(mime, sizeBytes, header)
+                if (err != null) {
+                    photoValidationMsg = err
+                } else {
+                    selectedPhotoUris.add(s)
+                }
             }
+        }
+        if (photoValidationMsg != null) {
+            fieldErrors = fieldErrors + ("images" to photoValidationMsg!!)
+        } else {
+            fieldErrors = fieldErrors - "images"
         }
     }
 
@@ -250,20 +297,56 @@ fun SubmitReportScreen(
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
                     value = title,
-                    onValueChange = { title = it; formError = null },
+                    onValueChange = {
+                        title = it
+                        formError = null
+                        if (fieldErrors.containsKey("title")) {
+                            val err = ScipValidators.validateReportTitle(it)
+                            fieldErrors = if (err != null) fieldErrors + ("title" to err) else fieldErrors - "title"
+                        }
+                    },
                     label = { Text("Grievance Headline *") },
                     placeholder = { Text("e.g., Overflowing storm drain outside Sector 4 school") },
+                    isError = fieldErrors.containsKey("title"),
+                    supportingText = fieldErrors["title"]?.let { msg -> { Text(msg) } },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag("report_title_input")
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onFocusChanged { fs ->
+                            if (fs.isFocused) titleFocusedOnce = true
+                            else if (titleFocusedOnce) {
+                                val err = ScipValidators.validateReportTitle(title)
+                                fieldErrors = if (err != null) fieldErrors + ("title" to err) else fieldErrors - "title"
+                            }
+                        }
+                        .testTag("report_title_input")
                 )
                 OutlinedTextField(
                     value = description,
-                    onValueChange = { description = it; formError = null },
+                    onValueChange = {
+                        description = it
+                        formError = null
+                        if (fieldErrors.containsKey("description")) {
+                            val err = ScipValidators.validateReportDescription(it)
+                            fieldErrors = if (err != null) fieldErrors + ("description" to err) else fieldErrors - "description"
+                        }
+                    },
                     label = { Text("Detailed Observation *") },
                     placeholder = { Text("Describe hazard severity, duration, affected infrastructure, and citizen impact...") },
+                    isError = fieldErrors.containsKey("description"),
+                    supportingText = fieldErrors["description"]?.let { msg -> { Text(msg) } },
                     minLines = 3,
                     maxLines = 6,
-                    modifier = Modifier.fillMaxWidth().testTag("report_description_input")
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onFocusChanged { fs ->
+                            if (fs.isFocused) descFocusedOnce = true
+                            else if (descFocusedOnce) {
+                                val err = ScipValidators.validateReportDescription(description)
+                                fieldErrors = if (err != null) fieldErrors + ("description" to err) else fieldErrors - "description"
+                            }
+                        }
+                        .testTag("report_description_input")
                 )
             }
         }
@@ -411,30 +494,119 @@ fun SubmitReportScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
                             value = locationName,
-                            onValueChange = { locationName = it },
+                            onValueChange = {
+                                locationName = it
+                                if (fieldErrors.containsKey("locationName")) {
+                                    val err = ScipValidators.validateLocationName(it)
+                                    fieldErrors = if (err != null) fieldErrors + ("locationName" to err) else fieldErrors - "locationName"
+                                }
+                            },
                             label = { Text("Spot / Street Name *") },
                             placeholder = { Text("e.g., Sector 4 Gate 2") },
+                            isError = fieldErrors.containsKey("locationName"),
+                            supportingText = fieldErrors["locationName"]?.let { msg -> { Text(msg) } },
                             singleLine = true,
-                            modifier = Modifier.weight(1.4f).testTag("location_name_input")
+                            modifier = Modifier
+                                .weight(1.4f)
+                                .onFocusChanged { fs ->
+                                    if (fs.isFocused) locFocusedOnce = true
+                                    else if (locFocusedOnce && locationName.isNotBlank()) {
+                                        val err = ScipValidators.validateLocationName(locationName)
+                                        fieldErrors = if (err != null) fieldErrors + ("locationName" to err) else fieldErrors - "locationName"
+                                    }
+                                }
+                                .testTag("location_name_input")
                         )
                         OutlinedTextField(
                             value = pinCode,
-                            onValueChange = { if (it.length <= 6) pinCode = it.filter(Char::isDigit) },
+                            onValueChange = {
+                                if (it.length <= 6) pinCode = it.filter(Char::isDigit)
+                                if (fieldErrors.containsKey("pinCode")) {
+                                    val err = ScipValidators.validatePinCode(pinCode)
+                                    fieldErrors = if (err != null) fieldErrors + ("pinCode" to err) else fieldErrors - "pinCode"
+                                }
+                            },
                             label = { Text("PIN Code") },
-                            isError = pinCode.isNotEmpty() && !IndiaCivicIntelligenceEngine.isValidPinCode(pinCode),
+                            isError = fieldErrors.containsKey("pinCode") || (pinCode.isNotEmpty() && !IndiaCivicIntelligenceEngine.isValidPinCode(pinCode)),
+                            supportingText = fieldErrors["pinCode"]?.let { msg -> { Text(msg) } },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             singleLine = true,
-                            modifier = Modifier.weight(1f).testTag("pincode_input")
+                            modifier = Modifier
+                                .weight(1f)
+                                .onFocusChanged { fs ->
+                                    if (fs.isFocused) pinFocusedOnce = true
+                                    else if (pinFocusedOnce) {
+                                        val err = ScipValidators.validatePinCode(pinCode)
+                                        fieldErrors = if (err != null) fieldErrors + ("pinCode" to err) else fieldErrors - "pinCode"
+                                    }
+                                }
+                                .testTag("pincode_input")
                         )
                     }
 
                     OutlinedTextField(
                         value = landmark,
-                        onValueChange = { landmark = it },
+                        onValueChange = { landmark = it.take(160) },
                         label = { Text("Nearby Landmark (Optional)") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = latInput,
+                            onValueChange = {
+                                latInput = it
+                                it.toDoubleOrNull()?.let { v ->
+                                    latitude = v
+                                    locationSource = LocationSource.MANUAL_MAP
+                                    locationAccuracyMeters = null
+                                }
+                            },
+                            label = { Text("Latitude") },
+                            isError = fieldErrors.containsKey("coordinates"),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            modifier = Modifier
+                                .weight(1f)
+                                .onFocusChanged { fs ->
+                                    if (fs.isFocused) coordFocusedOnce = true
+                                    else if (coordFocusedOnce) {
+                                        val err = ScipValidators.validateCoordinates(latInput.toDoubleOrNull(), lngInput.toDoubleOrNull())
+                                        fieldErrors = if (err != null) fieldErrors + ("coordinates" to err) else fieldErrors - "coordinates"
+                                    }
+                                }
+                                .testTag("submit_lat_input")
+                        )
+                        OutlinedTextField(
+                            value = lngInput,
+                            onValueChange = {
+                                lngInput = it
+                                it.toDoubleOrNull()?.let { v ->
+                                    longitude = v
+                                    locationSource = LocationSource.MANUAL_MAP
+                                    locationAccuracyMeters = null
+                                }
+                            },
+                            label = { Text("Longitude") },
+                            isError = fieldErrors.containsKey("coordinates"),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            modifier = Modifier
+                                .weight(1f)
+                                .onFocusChanged { fs ->
+                                    if (fs.isFocused) coordFocusedOnce = true
+                                    else if (coordFocusedOnce) {
+                                        val err = ScipValidators.validateCoordinates(latInput.toDoubleOrNull(), lngInput.toDoubleOrNull())
+                                        fieldErrors = if (err != null) fieldErrors + ("coordinates" to err) else fieldErrors - "coordinates"
+                                    }
+                                }
+                                .testTag("submit_lng_input")
+                        )
+                    }
+                    fieldErrors["coordinates"]?.let { msg ->
+                        Text(msg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    }
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -464,7 +636,7 @@ fun SubmitReportScreen(
                                     locationPermissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
                                 }
                             },
-                            modifier = Modifier.testTag("capture_gps_button")
+                            modifier = Modifier.heightIn(min = 48.dp).testTag("capture_gps_button")
                         ) {
                             Icon(Icons.Default.MyLocation, contentDescription = stringResource(R.string.cd_gps_location), modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
@@ -491,7 +663,11 @@ fun SubmitReportScreen(
                                         val normY = (offset.y / size.height).coerceIn(0f, 1f)
                                         longitude = MAP_MIN_LNG + normX * (MAP_MAX_LNG - MAP_MIN_LNG)
                                         latitude = MAP_MAX_LAT - normY * (MAP_MAX_LAT - MAP_MIN_LAT)
+                                        latInput = String.format("%.5f", latitude)
+                                        lngInput = String.format("%.5f", longitude)
                                         locationSource = LocationSource.MANUAL_MAP
+                                        locationAccuracyMeters = null
+                                        fieldErrors = fieldErrors - "coordinates"
                                         gpsStatusNote = "Manual map pin updated."
                                     }
                                 }
@@ -534,12 +710,15 @@ fun SubmitReportScreen(
                                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                 )
                             },
-                            modifier = Modifier.testTag("attach_photos_button")
+                            modifier = Modifier.heightIn(min = 48.dp).testTag("attach_photos_button")
                         ) {
                             Icon(Icons.Default.AddPhotoAlternate, contentDescription = stringResource(R.string.cd_attach_photo), modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
                             Text("Add Photos")
                         }
+                    }
+                    fieldErrors["images"]?.let { msg ->
+                        Text(msg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                     }
                     if (selectedPhotoUris.isNotEmpty()) {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -582,43 +761,56 @@ fun SubmitReportScreen(
             Button(
                 enabled = !uiState.isSubmitting,
                 onClick = {
-                    when {
-                        title.trim().length < 5 -> formError = "Please enter a clear headline (minimum 5 characters)."
-                        description.trim().length < 12 -> formError = "Please describe the observation in at least 12 characters."
-                        pinCode.isNotEmpty() && !IndiaCivicIntelligenceEngine.isValidPinCode(pinCode) ->
-                            formError = "Please enter a valid 6-digit Indian PIN code (cannot start with 0)."
-                        else -> {
-                            val resolvedLocName = locationName.trim().ifEmpty {
-                                SeedData.ADMIN_LOCALITIES.firstOrNull { it.id == selectedLocalityId }?.name ?: "Municipal Sector"
-                            }
-                            onSubmitReport(
-                                title,
-                                description,
-                                selectedCategory,
-                                selectedUrgency,
-                                resolvedLocName,
-                                latitude,
-                                longitude,
-                                selectedStateId,
-                                selectedDistrictId,
-                                selectedSubDistrictId,
-                                selectedBlockId,
-                                selectedLocalityId,
-                                pinCode.ifEmpty { null },
-                                locationSource,
-                                address.ifEmpty { null },
-                                landmark.ifEmpty { null },
-                                selectedPhotoUris.toList()
-                            )
-                            title = ""
-                            description = ""
-                            locationName = ""
-                            landmark = ""
-                            selectedPhotoUris.clear()
-                        }
+                    val resolvedLocName = locationName.trim().ifEmpty {
+                        SeedData.ADMIN_LOCALITIES.firstOrNull { it.id == selectedLocalityId }?.name ?: "Municipal Sector"
+                    }
+                    val parsedLat = latInput.trim().toDoubleOrNull()
+                    val parsedLng = lngInput.trim().toDoubleOrNull()
+                    val errors = ScipValidators.validateReportInput(
+                        title = title,
+                        description = description,
+                        locationName = resolvedLocName,
+                        latitude = parsedLat,
+                        longitude = parsedLng,
+                        pinCode = pinCode,
+                        accuracyMeters = locationAccuracyMeters,
+                        address = address,
+                        landmark = landmark,
+                        imagesCount = selectedPhotoUris.size
+                    )
+                    fieldErrors = errors
+                    if (errors.isNotEmpty()) {
+                        formError = errors.values.first()
+                    } else {
+                        formError = null
+                        onSubmitReport(
+                            title.trim(),
+                            description.trim(),
+                            selectedCategory,
+                            selectedUrgency,
+                            resolvedLocName,
+                            parsedLat!!,
+                            parsedLng!!,
+                            selectedStateId,
+                            selectedDistrictId,
+                            selectedSubDistrictId,
+                            selectedBlockId,
+                            selectedLocalityId,
+                            pinCode.ifEmpty { null },
+                            locationSource,
+                            locationAccuracyMeters,
+                            address.ifEmpty { null },
+                            landmark.ifEmpty { null },
+                            selectedPhotoUris.toList()
+                        )
+                        title = ""
+                        description = ""
+                        locationName = ""
+                        landmark = ""
+                        selectedPhotoUris.clear()
                     }
                 },
-                modifier = Modifier.fillMaxWidth().height(52.dp).testTag("submit_report_button")
+                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("submit_report_button")
             ) {
                 if (uiState.isSubmitting) {
                     CircularProgressIndicator(modifier = Modifier.size(20.dp), color = MaterialTheme.colorScheme.onPrimary, strokeWidth = 2.dp)

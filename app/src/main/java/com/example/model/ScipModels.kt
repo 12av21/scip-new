@@ -146,8 +146,8 @@ data class User(
     val departmentName: String? = null,
     val phone: String? = null,
     val status: String = "active",
-    val emailVerified: Boolean = true,
-    val phoneVerified: Boolean = true
+    val emailVerified: Boolean = false,
+    val phoneVerified: Boolean = false
 )
 
 data class Department(

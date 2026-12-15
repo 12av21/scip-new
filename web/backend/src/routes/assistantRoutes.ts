@@ -1,42 +1,23 @@
 import crypto from 'node:crypto';
 import { Router, type RequestHandler, type Response } from 'express';
-import { z } from 'zod';
 import { ConversationalAiService } from '../ai/conversationalAiService.js';
 import type { ScipIntelligenceService } from '../ai/intelligenceService.js';
 import type { ScipStore } from '../db/store.js';
 import type { Report, UserRole } from '../models/types.js';
 import { asyncHandler, type AuthenticatedRequest } from '../security/auth.js';
-
-const CreateConversationSchema = z.object({
-  title: z.string().trim().min(1).max(120).optional(),
-});
-
-const SendMessageSchema = z.object({
-  message: z.string().trim().min(2).max(1000),
-  reportId: z.string().trim().min(3).max(60).optional(),
-});
-
-const AskSchema = z.object({
-  message: z.string().trim().min(2).max(1000),
-  conversationId: z.string().trim().min(3).max(80).optional(),
-  reportId: z.string().trim().min(3).max(60).optional(),
-});
-
-const CreateDraftSchema = z.object({
-  content: z.string().trim().min(10).max(3000).optional(),
-});
-
-const PatchDraftSchema = z.object({
-  content: z.string().trim().min(10).max(3000),
-});
-
-const ReviewDraftSchema = z.object({
-  reviewNotes: z.string().trim().min(2).max(1000).optional(),
-});
-
-const RejectDraftSchema = z.object({
-  reviewNotes: z.string().trim().min(5).max(1000),
-});
+import {
+  AskSchema,
+  CreateConversationSchema,
+  CreateDraftSchema,
+  formatZodError,
+  IdParamSchema,
+  maskEmail,
+  PatchDraftSchema,
+  RejectDraftSchema,
+  ReportIdParamSchema,
+  ReviewDraftSchema,
+  SendMessageSchema,
+} from '../validation/schemas.js';
 
 const STAFF_ROLES: UserRole[] = ['officer', 'dept_officer', 'analyst', 'authority', 'admin'];
 const DRAFT_ROLES: UserRole[] = ['officer', 'dept_officer', 'authority', 'admin'];
@@ -56,7 +37,7 @@ async function audit(
     module,
     recordId,
     userId: actor.id,
-    userEmail: actor.email,
+    userEmail: maskEmail(actor.email),
     userRole: actor.role,
     details: details.slice(0, 500),
     timestamp: new Date().toISOString(),
@@ -134,7 +115,11 @@ export function createAssistantRoutes(params: {
     '/conversations',
     asyncHandler(async (req: AuthenticatedRequest, res) => {
       const parsed = CreateConversationSchema.safeParse(req.body ?? {});
-      const title = parsed.success && parsed.data.title ? parsed.data.title : 'New conversation';
+      if (!parsed.success) {
+        res.status(400).json({ error: 'Invalid conversation title.', details: formatZodError(parsed.error) });
+        return;
+      }
+      const title = parsed.data.title ?? 'New conversation';
       const conversation = await db.createAiConversation(req.user!.id, title);
       res.status(201).json({ conversation });
     })
@@ -150,7 +135,12 @@ export function createAssistantRoutes(params: {
   router.get(
     '/conversations/:id',
     asyncHandler(async (req: AuthenticatedRequest, res) => {
-      const conversation = await db.getAiConversation(String(req.params.id));
+      const parsedParam = IdParamSchema.safeParse(req.params);
+      if (!parsedParam.success) {
+        res.status(400).json({ error: 'Invalid conversation ID.' });
+        return;
+      }
+      const conversation = await db.getAiConversation(parsedParam.data.id);
       if (!conversation || conversation.userId !== req.user!.id) {
         res.status(404).json({ error: 'Conversation not found.' });
         return;
@@ -163,7 +153,12 @@ export function createAssistantRoutes(params: {
   router.delete(
     '/conversations/:id',
     asyncHandler(async (req: AuthenticatedRequest, res) => {
-      const conversation = await db.getAiConversation(String(req.params.id));
+      const parsedParam = IdParamSchema.safeParse(req.params);
+      if (!parsedParam.success) {
+        res.status(400).json({ error: 'Invalid conversation ID.' });
+        return;
+      }
+      const conversation = await db.getAiConversation(parsedParam.data.id);
       if (!conversation || conversation.userId !== req.user!.id) {
         res.status(404).json({ error: 'Conversation not found.' });
         return;
@@ -176,15 +171,20 @@ export function createAssistantRoutes(params: {
   router.post(
     '/conversations/:id/messages',
     asyncHandler(async (req: AuthenticatedRequest, res) => {
+      const parsedParam = IdParamSchema.safeParse(req.params);
+      if (!parsedParam.success) {
+        res.status(400).json({ error: 'Invalid conversation ID.' });
+        return;
+      }
       const actor = req.user!;
-      const conversation = await db.getAiConversation(String(req.params.id));
+      const conversation = await db.getAiConversation(parsedParam.data.id);
       if (!conversation || conversation.userId !== actor.id) {
         res.status(404).json({ error: 'Conversation not found.' });
         return;
       }
       const parsed = SendMessageSchema.safeParse(req.body);
       if (!parsed.success) {
-        res.status(400).json({ error: 'Invalid message payload.' });
+        res.status(400).json({ error: 'Invalid message payload.', details: formatZodError(parsed.error) });
         return;
       }
       const answer = await service.answer({
@@ -234,7 +234,7 @@ export function createAssistantRoutes(params: {
       const actor = req.user!;
       const parsed = AskSchema.safeParse(req.body);
       if (!parsed.success) {
-        res.status(400).json({ error: 'Invalid ask payload.' });
+        res.status(400).json({ error: 'Invalid ask payload.', details: formatZodError(parsed.error) });
         return;
       }
       if (parsed.data.conversationId) {
@@ -262,24 +262,32 @@ export function createAssistantRoutes(params: {
     })
   );
 
-  // Officer response assistant: summary for one in-scope report
   router.get(
     '/reports/:reportId/assistant-summary',
     requireRole(...STAFF_ROLES),
     asyncHandler(async (req: AuthenticatedRequest, res) => {
-      const report = await loadReportOr403(req, res, String(req.params.reportId));
+      const parsedParam = ReportIdParamSchema.safeParse(req.params);
+      if (!parsedParam.success) {
+        res.status(400).json({ error: 'Invalid report ID.' });
+        return;
+      }
+      const report = await loadReportOr403(req, res, parsedParam.data.reportId);
       if (!report) return;
       const summary = await service.buildOfficerSummary(req.user!, report);
       res.json({ summary });
     })
   );
 
-  // Citizen-visible approved responses + staff history
   router.get(
     '/reports/:reportId/responses',
     asyncHandler(async (req: AuthenticatedRequest, res) => {
+      const parsedParam = ReportIdParamSchema.safeParse(req.params);
+      if (!parsedParam.success) {
+        res.status(400).json({ error: 'Invalid report ID.' });
+        return;
+      }
       const actor = req.user!;
-      const report = await db.getReportById(String(req.params.reportId));
+      const report = await db.getReportById(parsedParam.data.reportId);
       if (!report) {
         res.status(404).json({ error: 'Report not found.' });
         return;
@@ -309,8 +317,13 @@ export function createAssistantRoutes(params: {
     '/reports/:reportId/response-drafts',
     requireRole(...STAFF_ROLES),
     asyncHandler(async (req: AuthenticatedRequest, res) => {
+      const parsedParam = ReportIdParamSchema.safeParse(req.params);
+      if (!parsedParam.success) {
+        res.status(400).json({ error: 'Invalid report ID.' });
+        return;
+      }
       const actor = req.user!;
-      const report = await db.getReportById(String(req.params.reportId));
+      const report = await db.getReportById(parsedParam.data.reportId);
       if (!report) {
         res.status(404).json({ error: 'Report not found.' });
         return;
@@ -328,8 +341,13 @@ export function createAssistantRoutes(params: {
     '/reports/:reportId/response-drafts',
     requireRole(...DRAFT_ROLES),
     asyncHandler(async (req: AuthenticatedRequest, res) => {
+      const parsedParam = ReportIdParamSchema.safeParse(req.params);
+      if (!parsedParam.success) {
+        res.status(400).json({ error: 'Invalid report ID.' });
+        return;
+      }
       const actor = req.user!;
-      const report = await db.getReportById(String(req.params.reportId));
+      const report = await db.getReportById(parsedParam.data.reportId);
       if (!report) {
         res.status(404).json({ error: 'Report not found.' });
         return;
@@ -341,7 +359,7 @@ export function createAssistantRoutes(params: {
       }
       const parsed = CreateDraftSchema.safeParse(req.body ?? {});
       if (!parsed.success) {
-        res.status(400).json({ error: 'Invalid draft payload.' });
+        res.status(400).json({ error: 'Invalid draft payload.', details: formatZodError(parsed.error) });
         return;
       }
       const aiGenerated = !parsed.data.content;
@@ -367,7 +385,12 @@ export function createAssistantRoutes(params: {
     '/response-drafts/:id',
     requireRole(...DRAFT_ROLES),
     asyncHandler(async (req: AuthenticatedRequest, res) => {
-      const loaded = await loadDraft(req, res, String(req.params.id));
+      const parsedParam = IdParamSchema.safeParse(req.params);
+      if (!parsedParam.success) {
+        res.status(400).json({ error: 'Invalid draft ID.' });
+        return;
+      }
+      const loaded = await loadDraft(req, res, parsedParam.data.id);
       if (!loaded) return;
       const { draft } = loaded;
       if (draft.status !== 'draft') {
@@ -376,7 +399,7 @@ export function createAssistantRoutes(params: {
       }
       const parsed = PatchDraftSchema.safeParse(req.body);
       if (!parsed.success) {
-        res.status(400).json({ error: 'Invalid draft edit payload.' });
+        res.status(400).json({ error: 'Invalid draft edit payload.', details: formatZodError(parsed.error) });
         return;
       }
       await db.withTransaction(async () => {
@@ -392,7 +415,12 @@ export function createAssistantRoutes(params: {
     '/response-drafts/:id/submit',
     requireRole(...DRAFT_ROLES),
     asyncHandler(async (req: AuthenticatedRequest, res) => {
-      const loaded = await loadDraft(req, res, String(req.params.id));
+      const parsedParam = IdParamSchema.safeParse(req.params);
+      if (!parsedParam.success) {
+        res.status(400).json({ error: 'Invalid draft ID.' });
+        return;
+      }
+      const loaded = await loadDraft(req, res, parsedParam.data.id);
       if (!loaded) return;
       const { draft } = loaded;
       if (draft.status !== 'draft') {
@@ -411,8 +439,13 @@ export function createAssistantRoutes(params: {
     '/response-drafts/:id/approve',
     requireRole(...APPROVE_ROLES),
     asyncHandler(async (req: AuthenticatedRequest, res) => {
+      const parsedParam = IdParamSchema.safeParse(req.params);
+      if (!parsedParam.success) {
+        res.status(400).json({ error: 'Invalid draft ID.' });
+        return;
+      }
       const actor = req.user!;
-      const loaded = await loadDraft(req, res, String(req.params.id));
+      const loaded = await loadDraft(req, res, parsedParam.data.id);
       if (!loaded) return;
       const { draft, report } = loaded;
       if (draft.status !== 'submitted_for_approval' && draft.status !== 'draft') {
@@ -426,7 +459,7 @@ export function createAssistantRoutes(params: {
       }
       const parsed = ReviewDraftSchema.safeParse(req.body ?? {});
       if (!parsed.success) {
-        res.status(400).json({ error: 'Invalid approval payload.' });
+        res.status(400).json({ error: 'Invalid approval payload.', details: formatZodError(parsed.error) });
         return;
       }
       const now = new Date().toISOString();
@@ -442,7 +475,7 @@ export function createAssistantRoutes(params: {
           status: 'approved',
           reviewedBy: actor.id,
           reviewedAt: now,
-          reviewNotes: parsed.success ? parsed.data.reviewNotes : undefined,
+          reviewNotes: parsed.data.reviewNotes,
         });
         await db.upsertNotification({
           id: `NOTIF-${Date.now()}-${crypto.randomInt(100, 999)}`,
@@ -481,8 +514,13 @@ export function createAssistantRoutes(params: {
     '/response-drafts/:id/reject',
     requireRole(...APPROVE_ROLES),
     asyncHandler(async (req: AuthenticatedRequest, res) => {
+      const parsedParam = IdParamSchema.safeParse(req.params);
+      if (!parsedParam.success) {
+        res.status(400).json({ error: 'Invalid draft ID.' });
+        return;
+      }
       const actor = req.user!;
-      const loaded = await loadDraft(req, res, String(req.params.id));
+      const loaded = await loadDraft(req, res, parsedParam.data.id);
       if (!loaded) return;
       const { draft, report } = loaded;
       if (draft.status === 'approved' || draft.status === 'rejected') {
@@ -491,7 +529,7 @@ export function createAssistantRoutes(params: {
       }
       const parsed = RejectDraftSchema.safeParse(req.body);
       if (!parsed.success) {
-        res.status(400).json({ error: 'Rejection requires review notes (at least 5 characters).' });
+        res.status(400).json({ error: 'Rejection requires review notes (at least 5 characters).', details: formatZodError(parsed.error) });
         return;
       }
       const now = new Date().toISOString();
