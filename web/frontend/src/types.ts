@@ -424,4 +424,3 @@ export interface VerificationStatusPayload {
     sms: OtpProviderChannelStatus;
   };
 }
-

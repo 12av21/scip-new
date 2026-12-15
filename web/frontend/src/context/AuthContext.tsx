@@ -9,7 +9,14 @@ interface AuthContextValue {
   loading: boolean;
   refreshBootstrap: () => Promise<void>;
   login: (email: string, password: string) => Promise<User>;
-  register: (payload: { name: string; email: string; password: string; phone?: string }) => Promise<User>;
+  loginWithFirebase: (idToken: string) => Promise<User>;
+  register: (payload: {
+    name: string;
+    email: string;
+    password: string;
+    confirmPassword: string;
+    phone?: string;
+  }) => Promise<void>;
   claimAdmin: (password: string) => Promise<User>;
   updateProfile: (payload: { name?: string; phone?: string | null; preferredLanguage?: 'EN' | 'HI' }) => Promise<User>;
   refreshUser: () => Promise<void>;
@@ -56,14 +63,27 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return res.user;
   };
 
-  const register = async (payload: { name: string; email: string; password: string; phone?: string }): Promise<User> => {
-    const res = await apiRequest<{ token: string; user: User }>('/auth/register', {
+  const loginWithFirebase = useCallback(async (idToken: string): Promise<User> => {
+    const res = await apiRequest<{ token: string; user: User }>('/auth/firebase/session', {
       method: 'POST',
-      body: JSON.stringify(payload),
+      headers: { Authorization: `Bearer ${idToken}` },
     });
     setAuthToken(res.token);
     setUser(res.user);
     return res.user;
+  }, []);
+
+  const register = async (payload: {
+    name: string;
+    email: string;
+    password: string;
+    confirmPassword: string;
+    phone?: string;
+  }): Promise<void> => {
+    await apiRequest<{ message: string }>('/auth/register', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
   };
 
   const claimAdmin = async (password: string): Promise<User> => {
@@ -110,6 +130,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         loading,
         refreshBootstrap,
         login,
+        loginWithFirebase,
         register,
         claimAdmin,
         updateProfile,

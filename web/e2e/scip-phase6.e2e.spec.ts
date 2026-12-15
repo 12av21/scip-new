@@ -75,8 +75,12 @@ test.describe('SCIP Phase 6 Conversational Assistant', () => {
     const reg = await request.post('/api/v1/auth/register', {
       data: { name: 'Phase6 Citizen', email: CITIZEN_EMAIL, password: CITIZEN_PASS, preferredLanguage: 'EN' },
     });
-    expect(reg.status()).toBe(201);
-    citizenToken = (await reg.json()).token;
+    expect(reg.status()).toBe(202);
+    const citizenLogin = await request.post('/api/v1/auth/login', {
+      data: { email: CITIZEN_EMAIL, password: CITIZEN_PASS },
+    });
+    expect(citizenLogin.status()).toBe(200);
+    citizenToken = (await citizenLogin.json()).token;
 
     const dept = await request.post('/api/v1/admin/users', {
       headers: { Authorization: `Bearer ${adminToken}` },

@@ -2649,7 +2649,28 @@ export class ScipDatabase {
       .run(now, syncedCount);
   }
 
-  public createVerificationChallenge(record: OtpChallengeRecord): void {
+  public lockUserForVerification(_userId: string): void {
+    // SQLite transactions are serialized by SqliteScipStore.withTransaction.
+  }
+
+  public issueVerificationChallenge(
+    record: OtpChallengeRecord,
+    nowMs: number
+  ): { created: true } | { created: false; retryAfterSeconds: number } {
+    const latest = this.getLatestVerificationChallenge(record.userId, record.channel);
+    if (latest) {
+      const remainingMs = Date.parse(latest.resendAvailableAt) - nowMs;
+      if (remainingMs > 0) {
+        return { created: false, retryAfterSeconds: Math.max(1, Math.ceil(remainingMs / 1000)) };
+      }
+    }
+
+    this.db
+      .prepare(
+        `UPDATE verification_challenges SET consumed_at = ?
+         WHERE user_id = ? AND channel = ? AND consumed_at IS NULL`
+      )
+      .run(record.createdAt, record.userId, record.channel);
     this.db
       .prepare(
         `INSERT INTO verification_challenges (
@@ -2670,6 +2691,16 @@ export class ScipDatabase {
         record.consumedAt,
         record.createdAt
       );
+    return { created: true };
+  }
+
+  public invalidateVerificationChallenges(userId: string, channel: OtpChannel, consumedAt: string): void {
+    this.db
+      .prepare(
+        `UPDATE verification_challenges SET consumed_at = ?
+         WHERE user_id = ? AND channel = ? AND consumed_at IS NULL`
+      )
+      .run(consumedAt, userId, channel);
   }
 
   public getLatestVerificationChallenge(userId: string, channel: OtpChannel): OtpChallengeRecord | null {
@@ -2696,18 +2727,27 @@ export class ScipDatabase {
     };
   }
 
-  public incrementVerificationAttempt(id: string): number {
-    this.db.prepare('UPDATE verification_challenges SET attempts = attempts + 1 WHERE id = ?').run(id);
+  public incrementVerificationAttempt(id: string, now: string): number | null {
+    const info = this.db
+      .prepare(
+        `UPDATE verification_challenges SET attempts = attempts + 1
+         WHERE id = ? AND consumed_at IS NULL AND expires_at > ? AND attempts < max_attempts`
+      )
+      .run(id, now);
+    if (info.changes === 0) return null;
     const row = this.db.prepare('SELECT attempts FROM verification_challenges WHERE id = ?').get(id) as
       | { attempts: number }
       | undefined;
-    return row?.attempts ?? 1;
+    return row?.attempts ?? null;
   }
 
-  public consumeVerificationChallenge(id: string, consumedAt: string): boolean {
+  public consumeVerificationChallenge(id: string, consumedAt: string, now: string): boolean {
     const info = this.db
-      .prepare('UPDATE verification_challenges SET consumed_at = ? WHERE id = ? AND consumed_at IS NULL')
-      .run(consumedAt, id);
+      .prepare(
+        `UPDATE verification_challenges SET consumed_at = ?
+         WHERE id = ? AND consumed_at IS NULL AND expires_at > ? AND attempts < max_attempts`
+      )
+      .run(consumedAt, id, now);
     return info.changes > 0;
   }
 

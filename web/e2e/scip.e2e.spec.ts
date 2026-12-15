@@ -51,8 +51,13 @@ test.describe('SCIP Citizen Registration, Login, Submission & Evidence Upload', 
     await page.locator('input[type="text"]').first().fill('E2E Citizen Tester');
     await page.locator('input[type="email"]').fill(citizenEmail);
     await page.locator('input[type="password"]').first().fill(citizenPass);
+    await page.locator('input[type="password"]').nth(1).fill(citizenPass);
     await page.getByRole('button', { name: /register|create account|sign up/i }).click();
 
+    await expect(page).toHaveURL(/\/login/, { timeout: 15_000 });
+    await page.locator('#login-email').fill(citizenEmail);
+    await page.locator('#login-password').fill(citizenPass);
+    await page.getByRole('button', { name: /sign in/i }).click();
     await expect(page).toHaveURL(/\/citizen\/dashboard/, { timeout: 15_000 });
 
     // Upload genuine PNG via API/wizard context check and navigate to wizard

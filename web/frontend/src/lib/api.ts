@@ -10,17 +10,20 @@ export class ApiError extends Error {
   public readonly status: number;
   public readonly details?: Record<string, string[]>;
   public readonly code?: string;
+  public readonly retryAfterSeconds?: number;
 
   constructor(
     status: number,
     message: string,
     details?: Record<string, string[]>,
-    code?: string
+    code?: string,
+    retryAfterSeconds?: number
   ) {
     super(message);
     this.status = status;
     this.details = details;
     this.code = code;
+    this.retryAfterSeconds = retryAfterSeconds;
   }
 }
 
@@ -131,11 +134,13 @@ export async function apiRequest<T>(path: string, init: RequestInit = {}): Promi
 
   if (!response.ok) {
     const errBody = await response.json().catch(() => ({}));
+    const retryAfterHeader = Number(response.headers.get('Retry-After'));
     throw new ApiError(
       response.status,
       errBody.error || `Request failed (${response.status})`,
       errBody.details,
-      errBody.code
+      errBody.code,
+      Number.isFinite(retryAfterHeader) && retryAfterHeader > 0 ? retryAfterHeader : undefined
     );
   }
 

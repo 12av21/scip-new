@@ -156,8 +156,14 @@ test('Phase 12: online DB + evidence backup, tampered checksum detection, retent
         password: 'BackupPassword#2026',
       }),
     });
-    assert.equal(reg.status, 201);
-    const { token } = (await reg.json()) as any;
+    assert.equal(reg.status, 202);
+    const login = await fetch(`${baseUrl}/api/v1/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'backup.citizen@example.org', password: 'BackupPassword#2026' }),
+    });
+    assert.equal(login.status, 200);
+    const { token } = (await login.json()) as any;
 
     const pngBytes = Buffer.from(
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',

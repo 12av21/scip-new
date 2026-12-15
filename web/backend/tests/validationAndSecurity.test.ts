@@ -120,10 +120,15 @@ describe('SCIP Comprehensive Input Validation, Security, OTP & Integrity Suite',
         phone: '+91-9876543210',
       },
     });
-    assert.equal(reg1.status, 201);
-    assert.equal(reg1.data.user.emailVerified, false);
-    assert.equal(reg1.data.user.phoneVerified, false);
-    citizen1Token = reg1.data.token;
+    assert.equal(reg1.status, 202);
+    const login1 = await apiJson(baseUrl, '/auth/login', {
+      method: 'POST',
+      body: { email: 'cit1.val@example.org', password: 'CitizenPass#2026' },
+    });
+    assert.equal(login1.status, 200);
+    assert.equal(login1.data.user.emailVerified, false);
+    assert.equal(login1.data.user.phoneVerified, false);
+    citizen1Token = login1.data.token;
 
     const reg2 = await apiJson(baseUrl, '/auth/register', {
       method: 'POST',
@@ -134,8 +139,13 @@ describe('SCIP Comprehensive Input Validation, Security, OTP & Integrity Suite',
         phone: '9876543211',
       },
     });
-    assert.equal(reg2.status, 201);
-    citizen2Token = reg2.data.token;
+    assert.equal(reg2.status, 202);
+    const login2 = await apiJson(baseUrl, '/auth/login', {
+      method: 'POST',
+      body: { email: 'cit2.val@example.org', password: 'CitizenPass#2026' },
+    });
+    assert.equal(login2.status, 200);
+    citizen2Token = login2.data.token;
 
     // Create officer & dept_officer via admin
     const offCreate = await apiJson(baseUrl, '/admin/users', {
@@ -212,6 +222,18 @@ describe('SCIP Comprehensive Input Validation, Security, OTP & Integrity Suite',
   });
 
   it('rejects invalid email, Indian mobile, PIN code, category, and coordinates (including Null Island)', async () => {
+    const mismatchedPasswordReg = await apiJson(baseUrl, '/auth/register', {
+      method: 'POST',
+      body: {
+        name: 'Tester',
+        email: 'mismatch@example.org',
+        password: 'Password#123',
+        confirmPassword: 'Different#123',
+      },
+    });
+    assert.equal(mismatchedPasswordReg.status, 400);
+    assert.match(mismatchedPasswordReg.data.details.confirmPassword[0], /do not match/i);
+
     const badEmailReg = await apiJson(baseUrl, '/auth/register', {
       method: 'POST',
       body: { name: 'Tester', email: 'invalid-email', password: 'Password#123' },
@@ -223,6 +245,23 @@ describe('SCIP Comprehensive Input Validation, Security, OTP & Integrity Suite',
       body: { name: 'Tester', email: 'valid.tester@example.org', password: 'Password#123', phone: '1234567890' },
     });
     assert.equal(badPhoneReg.status, 400);
+
+    const duplicateReg = await apiJson(baseUrl, '/auth/register', {
+      method: 'POST',
+      body: {
+        name: 'Citizen One',
+        email: 'cit1.val@example.org',
+        password: 'Password#123',
+        confirmPassword: 'Password#123',
+      },
+    });
+    assert.equal(duplicateReg.status, 202);
+    const eligibleReg = await apiJson(baseUrl, '/auth/register', {
+      method: 'POST',
+      body: { name: 'Another Tester', email: 'eligible@example.org', password: 'Password#123' },
+    });
+    assert.equal(eligibleReg.status, 202);
+    assert.deepEqual(duplicateReg.data, eligibleReg.data);
 
     const badCategory = await apiJson(baseUrl, '/reports', {
       method: 'POST',
@@ -588,9 +627,22 @@ describe('SCIP Comprehensive Input Validation, Security, OTP & Integrity Suite',
     assert.equal(unconfReq.status, 503);
     assert.equal(unconfReq.data.code, 'not_configured');
 
+    const secretlessService = new OtpVerificationService(appDb, new MockOtpTransport(), '');
+    assert.equal(secretlessService.getStatus().emailConfigured, false);
+    const secretlessRequest = await secretlessService.requestOtp({
+      userId: 'missing-user-is-not-looked-up-before-config',
+      channel: 'email',
+    });
+    assert.equal(secretlessRequest.ok, false);
+    if (!secretlessRequest.ok) assert.equal(secretlessRequest.code, 'not_configured');
+
     // 2. Unit & DB lifecycle test with MockOtpTransport against the real DB store
     const transport = new MockOtpTransport();
-    const otpService = new OtpVerificationService(appDb, transport, 'unit-test-hmac-secret');
+    const otpService = new OtpVerificationService(
+      appDb,
+      transport,
+      'unit-test-hmac-secret-that-is-at-least-32-bytes'
+    );
     const me = await appDb.getUserByEmail('cit1.val@example.org');
     assert.ok(me);
 
@@ -625,31 +677,36 @@ describe('SCIP Comprehensive Input Validation, Security, OTP & Integrity Suite',
     if (!expiredOtp.ok) assert.equal(expiredOtp.code, 'otp_expired');
 
     // Request fresh code after cooldown -> exhaust 5 wrong attempts -> locked
-    const req2 = await otpService.requestOtp({ userId: me!.id, channel: 'email', nowMs: now + 70_000 });
-    assert.equal(req2.ok, true);
+    const req2Results = await Promise.all([
+      otpService.requestOtp({ userId: me!.id, channel: 'email', nowMs: now + 70_000 }),
+      otpService.requestOtp({ userId: me!.id, channel: 'email', nowMs: now + 70_000 }),
+    ]);
+    assert.equal(req2Results.filter((result) => result.ok).length, 1);
+    const req2 = req2Results.find((result) => result.ok);
+    assert.ok(req2?.ok);
     const code2 = transport.sentCodes[1].code;
-    for (let i = 0; i < 5; i++) {
-      const bad = await otpService.confirmOtp({
-        userId: me!.id,
-        channel: 'email',
-        code: code2 === '999999' ? '888888' : '999999',
-        nowMs: now + 75_000 + i * 1000,
-      });
-      assert.equal(bad.ok, false);
-      if (i === 4 && !bad.ok) assert.equal(bad.code, 'max_attempts_exceeded');
-    }
+    const badAttempts = await Promise.all(
+      Array.from({ length: 5 }, (_, i) =>
+        otpService.confirmOtp({
+          userId: me!.id,
+          channel: 'email',
+          code: code2 === '999999' ? '888888' : '999999',
+          nowMs: now + 75_000 + i * 1000,
+        })
+      )
+    );
+    assert.equal(badAttempts.filter((result) => !result.ok).length, 5);
+    assert.ok(badAttempts.some((result) => !result.ok && result.code === 'max_attempts_exceeded'));
 
     // Request code 3 and confirm validly -> persists emailVerified = true; replay -> rejected
     const req3 = await otpService.requestOtp({ userId: me!.id, channel: 'email', nowMs: now + 150_000 });
     assert.equal(req3.ok, true);
     const code3 = transport.sentCodes[2].code;
-    const confirmed = await otpService.confirmOtp({
-      userId: me!.id,
-      channel: 'email',
-      code: code3,
-      nowMs: now + 155_000,
-    });
-    assert.equal(confirmed.ok, true);
+    const confirms = await Promise.all([
+      otpService.confirmOtp({ userId: me!.id, channel: 'email', code: code3, nowMs: now + 155_000 }),
+      otpService.confirmOtp({ userId: me!.id, channel: 'email', code: code3, nowMs: now + 155_000 }),
+    ]);
+    assert.equal(confirms.filter((result) => result.ok).length, 1);
 
     const updatedUser = await appDb.getUserById(me!.id);
     assert.equal(updatedUser?.emailVerified, true);
@@ -663,6 +720,45 @@ describe('SCIP Comprehensive Input Validation, Security, OTP & Integrity Suite',
       nowMs: now + 160_000,
     });
     assert.equal(replayConfirm.ok, false);
+
+    transport.failDelivery = true;
+    const me2 = await appDb.getUserByEmail('cit2.val@example.org');
+    assert.ok(me2);
+    const deliveryFailure = await otpService.requestOtp({ userId: me2!.id, channel: 'email', nowMs: now + 200_000 });
+    assert.equal(deliveryFailure.ok, false);
+    if (!deliveryFailure.ok) assert.equal(deliveryFailure.code, 'delivery_failed');
+    const failedCodeConfirm = await otpService.confirmOtp({
+      userId: me2!.id,
+      channel: 'email',
+      code: '123456',
+      nowMs: now + 201_000,
+    });
+    assert.equal(failedCodeConfirm.ok, false);
+    if (!deliveryFailure.ok) {
+      assert.equal(deliveryFailure.error, 'Unable to deliver verification code through the configured provider.');
+      assert.doesNotMatch(deliveryFailure.error, /simulated provider outage/i);
+    }
+
+    transport.failDelivery = false;
+    const smsRequest = await otpService.requestOtp({ userId: me2!.id, channel: 'sms', nowMs: now + 300_000 });
+    assert.equal(smsRequest.ok, true);
+    const smsCode = transport.sentCodes.at(-1)?.code;
+    assert.ok(smsCode);
+    const changedPhone = await apiJson(baseUrl, '/auth/profile', {
+      method: 'PATCH',
+      token: citizen2Token,
+      body: { phone: '+91-9876543212' },
+    });
+    assert.equal(changedPhone.status, 200);
+    assert.equal(changedPhone.data.user.phoneVerified, false);
+    const oldPhoneCode = await otpService.confirmOtp({
+      userId: me2!.id,
+      channel: 'sms',
+      code: smsCode!,
+      nowMs: now + 301_000,
+    });
+    assert.equal(oldPhoneCode.ok, false);
+    if (!oldPhoneCode.ok) assert.equal(oldPhoneCode.code, 'no_active_challenge');
   });
 
   it('persists OTP challenges and report edits accurately on PostgreSQL (PGlite) store', async () => {
@@ -717,6 +813,7 @@ describe('SCIP Comprehensive Input Validation, Security, OTP & Integrity Suite',
       store: pgStore,
       uploadDir: tempUploadDir,
       otpTransport: transport,
+      otpHmacSecret: 'pglite-test-hmac-secret-that-is-at-least-32-bytes',
       logLevel: 'silent',
     });
 
@@ -729,8 +826,13 @@ describe('SCIP Comprehensive Input Validation, Security, OTP & Integrity Suite',
         method: 'POST',
         body: { name: 'PG Citizen', email: 'pg.citizen@example.org', password: 'PgPassword#123', phone: '+91-9811122233' },
       });
-      assert.equal(reg.status, 201);
-      const token = reg.data.token;
+      assert.equal(reg.status, 202);
+      const login = await apiJson(pgUrl, '/auth/login', {
+        method: 'POST',
+        body: { email: 'pg.citizen@example.org', password: 'PgPassword#123' },
+      });
+      assert.equal(login.status, 200);
+      const token = login.data.token;
 
       const otpReq = await apiJson(pgUrl, '/auth/verification/request', {
         method: 'POST',

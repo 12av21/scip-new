@@ -123,16 +123,26 @@ describe('SCIP Phase 10 — Sync, Database, Security & AI Verification Suite', (
       method: 'POST',
       body: { name: 'Asha Citizen', email: 'asha.p10@example.com', password: 'CitizenAPassword#1' },
     });
-    assert.equal(regA.status, 201);
-    citizenAToken = regA.data.token;
-    citizenAId = regA.data.user.id;
+    assert.equal(regA.status, 202);
+    const loginA = await api('/auth/login', {
+      method: 'POST',
+      body: { email: 'asha.p10@example.com', password: 'CitizenAPassword#1' },
+    });
+    assert.equal(loginA.status, 200);
+    citizenAToken = loginA.data.token;
+    citizenAId = loginA.data.user.id;
 
     const regB = await api('/auth/register', {
       method: 'POST',
       body: { name: 'Bikram Citizen', email: 'bikram.p10@example.com', password: 'CitizenBPassword#1' },
     });
-    assert.equal(regB.status, 201);
-    citizenBToken = regB.data.token;
+    assert.equal(regB.status, 202);
+    const loginB = await api('/auth/login', {
+      method: 'POST',
+      body: { email: 'bikram.p10@example.com', password: 'CitizenBPassword#1' },
+    });
+    assert.equal(loginB.status, 200);
+    citizenBToken = loginB.data.token;
 
     const staff = [
       { name: 'Officer Vikram', email: 'off.p10@scip.gov', role: 'officer', departmentId: 'DEP-WTR', password: 'OfficerPassword#10' },

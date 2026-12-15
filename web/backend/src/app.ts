@@ -35,6 +35,7 @@ export interface CreateAppOptions {
   strictConfig?: boolean;
   logLevel?: 'silent' | 'error' | 'info';
   otpTransport?: OtpTransport;
+  otpHmacSecret?: string;
   mediaStorage?: ScipMediaStorage;
 }
 
@@ -134,7 +135,7 @@ export async function createScipApp(options: CreateAppOptions = {}) {
       uploadDir,
       r2Config: options.uploadDir ? null : runtimeConfig.r2Config,
     });
-  const otpService = new OtpVerificationService(db, options.otpTransport);
+  const otpService = new OtpVerificationService(db, options.otpTransport, options.otpHmacSecret);
 
   const app = express();
   app.set('trust proxy', 1);

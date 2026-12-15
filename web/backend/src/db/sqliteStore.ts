@@ -462,19 +462,27 @@ export class SqliteScipStore implements ScipStore {
     this.sqlite.recordAndroidSyncActivity(syncedCount, now);
   }
 
-  public async createVerificationChallenge(record: OtpChallengeRecord) {
-    this.sqlite.createVerificationChallenge(record);
+  public async lockUserForVerification(userId: string) {
+    this.sqlite.lockUserForVerification(userId);
+  }
+
+  public async issueVerificationChallenge(record: OtpChallengeRecord, nowMs: number) {
+    return this.sqlite.issueVerificationChallenge(record, nowMs);
+  }
+
+  public async invalidateVerificationChallenges(userId: string, channel: OtpChannel, consumedAt: string) {
+    this.sqlite.invalidateVerificationChallenges(userId, channel, consumedAt);
   }
 
   public async getLatestVerificationChallenge(userId: string, channel: OtpChannel) {
     return this.sqlite.getLatestVerificationChallenge(userId, channel);
   }
 
-  public async incrementVerificationAttempt(id: string) {
-    return this.sqlite.incrementVerificationAttempt(id);
+  public async incrementVerificationAttempt(id: string, now: string) {
+    return this.sqlite.incrementVerificationAttempt(id, now);
   }
 
-  public async consumeVerificationChallenge(id: string, consumedAt: string) {
-    return this.sqlite.consumeVerificationChallenge(id, consumedAt);
+  public async consumeVerificationChallenge(id: string, consumedAt: string, now: string) {
+    return this.sqlite.consumeVerificationChallenge(id, consumedAt, now);
   }
 }

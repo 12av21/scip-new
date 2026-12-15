@@ -289,18 +289,24 @@ const OptionalIndianPhone = z
     message: 'Enter a valid 10-digit Indian mobile number (optionally prefixed with +91).',
   });
 
-export const RegisterSchema = z.strictObject({
-  name: z.string().trim().min(2, 'Full name must be at least 2 characters.').max(100),
-  email: z.string().trim().email('Enter a valid email address.').max(150),
-  password: z
-    .string()
-    .min(8, 'Password must be at least 8 characters.')
-    .max(128),
-  phone: OptionalIndianPhone.optional().transform((v) => (v && v.trim().length > 0 ? normalizeIndianMobile(v) : undefined)),
-  preferredLanguage: z.enum(['EN', 'HI']).optional(),
-  // Accepted only to preserve client-ignored role-escalation defense (route always forces 'citizen')
-  role: z.unknown().optional(),
-});
+export const RegisterSchema = z
+  .strictObject({
+    name: z.string().trim().min(2, 'Full name must be at least 2 characters.').max(100),
+    email: z.string().trim().email('Enter a valid email address.').max(150),
+    password: z
+      .string()
+      .min(8, 'Password must be at least 8 characters.')
+      .max(128),
+    confirmPassword: z.string().min(8).max(128).optional(),
+    phone: OptionalIndianPhone.optional().transform((v) => (v && v.trim().length > 0 ? normalizeIndianMobile(v) : undefined)),
+    preferredLanguage: z.enum(['EN', 'HI']).optional(),
+    // Accepted only to preserve client-ignored role-escalation defense (route always forces 'citizen')
+    role: z.unknown().optional(),
+  })
+  .refine((value) => value.confirmPassword === undefined || value.password === value.confirmPassword, {
+    message: 'Passwords do not match.',
+    path: ['confirmPassword'],
+  });
 
 export const LoginSchema = z.strictObject({
   email: z.string().trim().email('Enter a valid email address.').max(150),

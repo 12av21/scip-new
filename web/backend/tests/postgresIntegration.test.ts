@@ -353,9 +353,14 @@ describe('SCIP Phase 7.8 — Complete PostgreSQL Runtime Integration Suite', () 
           role: 'admin',
         }),
       });
-      assert.equal(citAReg.status, 201);
-      assert.equal(citAReg.body.user.role, 'citizen');
-      const citAToken: string = citAReg.body.token;
+      assert.equal(citAReg.status, 202);
+      const citALogin = await jsonFetch(`${baseUrl}/auth/login`, {
+        method: 'POST',
+        body: JSON.stringify({ email: 'real.citizen.a@example.com', password: 'CitizenPass!99' }),
+      });
+      assert.equal(citALogin.status, 200);
+      assert.equal(citALogin.body.user.role, 'citizen');
+      const citAToken: string = citALogin.body.token;
 
       const citBReg = await jsonFetch(`${baseUrl}/auth/register`, {
         method: 'POST',
@@ -365,8 +370,13 @@ describe('SCIP Phase 7.8 — Complete PostgreSQL Runtime Integration Suite', () 
           password: 'CitizenPass!99',
         }),
       });
-      assert.equal(citBReg.status, 201);
-      const citBToken: string = citBReg.body.token;
+      assert.equal(citBReg.status, 202);
+      const citBLogin = await jsonFetch(`${baseUrl}/auth/login`, {
+        method: 'POST',
+        body: JSON.stringify({ email: 'real.citizen.b@example.com', password: 'CitizenPass!99' }),
+      });
+      assert.equal(citBLogin.status, 200);
+      const citBToken: string = citBLogin.body.token;
 
       // Logout revokes token in PostgreSQL revoked_tokens
       const citBLogout = await jsonFetch(`${baseUrl}/auth/logout`, {
@@ -378,12 +388,12 @@ describe('SCIP Phase 7.8 — Complete PostgreSQL Runtime Integration Suite', () 
       assert.equal(revokedAttempt.status, 401);
 
       // Login fresh token for Citizen B
-      const citBLogin = await jsonFetch(`${baseUrl}/auth/login`, {
+      const citBReLogin = await jsonFetch(`${baseUrl}/auth/login`, {
         method: 'POST',
         body: JSON.stringify({ email: 'real.citizen.b@example.com', password: 'CitizenPass!99' }),
       });
-      assert.equal(citBLogin.status, 200);
-      const citBToken2: string = citBLogin.body.token;
+      assert.equal(citBReLogin.status, 200);
+      const citBToken2: string = citBReLogin.body.token;
 
       const officerToken = (
         await jsonFetch(`${baseUrl}/auth/login`, {

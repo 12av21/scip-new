@@ -23,7 +23,7 @@ services:
       - key: SCIP_TOKEN_SECRET
         generateValue: true
       - key: CORS_ORIGIN
-        sync: false
+        value: https://scip-web-frontend.12av21.workers.dev
       - key: SCIP_ENFORCE_HTTPS
         value: "true"
       - key: SCIP_PG_SSL_MODE
@@ -40,3 +40,5 @@ services:
         value: "false"
       - key: SCIP_UPLOAD_DIR
         value: /var/data/uploads
+      - key: FIREBASE_PROJECT_ID
+        value: sumicity-f11e0

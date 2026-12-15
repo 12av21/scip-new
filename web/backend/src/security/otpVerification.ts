@@ -1,6 +1,5 @@
 import crypto from 'node:crypto';
-import net from 'node:net';
-import tls from 'node:tls';
+import nodemailer from 'nodemailer';
 import type { ScipStore } from '../db/store.js';
 import { maskEmail, maskPhone, normalizeIndianMobile } from '../validation/schemas.js';
 
@@ -46,57 +45,19 @@ const OTP_TTL_SECONDS = 5 * 60;
 const RESEND_COOLDOWN_SECONDS = 60;
 const MAX_OTP_ATTEMPTS = 5;
 
-function readSmtpLine(socket: net.Socket): Promise<string> {
-  return new Promise((resolve, reject) => {
-    let buffer = '';
-    const onData = (chunk: Buffer) => {
-      buffer += chunk.toString('utf8');
-      const lines = buffer.split(/\r?\n/);
-      for (let i = 0; i < lines.length - 1; i++) {
-        const line = lines[i];
-        if (/^\d{3}\s/.test(line)) {
-          cleanup();
-          resolve(line);
-          return;
-        }
-      }
-    };
-    const onError = (err: Error) => {
-      cleanup();
-      reject(err);
-    };
-    const onClose = () => {
-      cleanup();
-      reject(new Error('SMTP connection closed unexpectedly.'));
-    };
-    const cleanup = () => {
-      socket.off('data', onData);
-      socket.off('error', onError);
-      socket.off('close', onClose);
-    };
-    socket.on('data', onData);
-    socket.on('error', onError);
-    socket.on('close', onClose);
-  });
-}
-
-async function sendSmtpCommand(socket: net.Socket, cmd: string, expectedPrefix: string): Promise<void> {
-  socket.write(`${cmd}\r\n`);
-  const resp = await readSmtpLine(socket);
-  if (!resp.startsWith(expectedPrefix)) {
-    throw new Error(`SMTP error on command (${resp.slice(0, 3)})`);
-  }
-}
-
 export class EnvOtpTransport implements OtpTransport {
   constructor(private readonly env: NodeJS.ProcessEnv = process.env, private readonly fetchFn: typeof fetch = fetch) {}
 
   private hasSmtpConfig(): boolean {
+    const port = Number(this.env.SCIP_OTP_EMAIL_PORT?.trim() || '465');
     return Boolean(
       this.env.SCIP_OTP_EMAIL_HOST?.trim() &&
         this.env.SCIP_OTP_EMAIL_FROM?.trim() &&
         this.env.SCIP_OTP_EMAIL_USER?.trim() &&
-        this.env.SCIP_OTP_EMAIL_PASS?.trim()
+        this.env.SCIP_OTP_EMAIL_PASS?.trim() &&
+        Number.isInteger(port) &&
+        port > 0 &&
+        port <= 65535
     );
   }
 
@@ -110,12 +71,13 @@ export class EnvOtpTransport implements OtpTransport {
     ) {
       return 'twilio';
     }
-    if (
-      provider === 'webhook' &&
-      this.env.SCIP_OTP_SMS_WEBHOOK_URL?.trim() &&
-      this.env.SCIP_OTP_SMS_AUTH_TOKEN?.trim()
-    ) {
-      return 'webhook';
+    if (provider === 'webhook' && this.env.SCIP_OTP_SMS_AUTH_TOKEN?.trim()) {
+      try {
+        const webhook = new URL(this.env.SCIP_OTP_SMS_WEBHOOK_URL?.trim() || '');
+        if (webhook.protocol === 'https:' && !webhook.username && !webhook.password) return 'webhook';
+      } catch {
+        return 'not_configured';
+      }
     }
     return 'not_configured';
   }
@@ -151,36 +113,32 @@ export class EnvOtpTransport implements OtpTransport {
       const user = this.env.SCIP_OTP_EMAIL_USER!.trim();
       const pass = this.env.SCIP_OTP_EMAIL_PASS!.trim();
       const from = this.env.SCIP_OTP_EMAIL_FROM!.trim();
-
-      const socket = tls.connect({ host, port, rejectUnauthorized: true });
-      socket.setTimeout(10_000);
+      const transporter = nodemailer.createTransport({
+        host,
+        port,
+        secure: port === 465,
+        requireTLS: port !== 465,
+        auth: { user, pass },
+        tls: { rejectUnauthorized: true },
+        connectionTimeout: 10_000,
+        greetingTimeout: 10_000,
+        socketTimeout: 10_000,
+      });
       try {
-        const greeting = await readSmtpLine(socket);
-        if (!greeting.startsWith('220')) {
-          throw new Error('SMTP server rejected initial greeting.');
+        const result = await transporter.sendMail({
+          from,
+          to: params.destination,
+          subject: 'SCIP verification code',
+          text: `Your SCIP verification code is ${params.code}. It expires in ${params.expiresMinutes} minutes.`,
+        });
+        if (!result.accepted.some((address) => String(address).toLowerCase() === params.destination.toLowerCase())) {
+          return { delivered: false, providerName: 'smtp', error: 'SMTP provider did not accept the recipient.' };
         }
-        await sendSmtpCommand(socket, `EHLO scip.local`, '250');
-        const authPayload = Buffer.from(`\u0000${user}\u0000${pass}`, 'utf8').toString('base64');
-        await sendSmtpCommand(socket, `AUTH PLAIN ${authPayload}`, '235');
-        await sendSmtpCommand(socket, `MAIL FROM:<${from}>`, '250');
-        await sendSmtpCommand(socket, `RCPT TO:<${params.destination}>`, '250');
-        await sendSmtpCommand(socket, 'DATA', '354');
-        const message = [
-          `From: <${from}>`,
-          `To: <${params.destination}>`,
-          `Subject: SCIP Verification Code`,
-          `Content-Type: text/plain; charset=utf-8`,
-          '',
-          `Your SCIP verification code is ${params.code}. It expires in ${params.expiresMinutes} minutes.`,
-          '.',
-        ].join('\r\n');
-        await sendSmtpCommand(socket, message, '250');
-        socket.write('QUIT\r\n');
         return { delivered: true, providerName: 'smtp' };
       } catch (err) {
-        return { delivered: false, providerName: 'smtp', error: (err as Error).message };
+        return { delivered: false, providerName: 'smtp', error: err instanceof Error ? err.message : 'SMTP delivery failed.' };
       } finally {
-        socket.destroy();
+        transporter.close();
       }
     }
 
@@ -199,14 +157,22 @@ export class EnvOtpTransport implements OtpTransport {
         Body: `Your SCIP verification code is ${params.code}. Valid for ${params.expiresMinutes} minutes.`,
       });
       const auth = Buffer.from(`${sid}:${token}`, 'utf8').toString('base64');
-      const res = await this.fetchFn(`https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(sid)}/Messages.json`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Basic ${auth}`,
-          'Content-Type': 'application/x-www-form-urlencoded',
-        },
-        body: body.toString(),
-      });
+      let res: Response;
+      try {
+        res = await this.fetchWithTimeout(
+          `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(sid)}/Messages.json`,
+          {
+            method: 'POST',
+            headers: {
+              Authorization: `Basic ${auth}`,
+              'Content-Type': 'application/x-www-form-urlencoded',
+            },
+            body: body.toString(),
+          }
+        );
+      } catch {
+        return { delivered: false, providerName: 'twilio', error: 'Twilio delivery request failed.' };
+      }
       if (!res.ok) {
         return { delivered: false, providerName: 'twilio', error: `Twilio API rejected SMS (${res.status}).` };
       }
@@ -215,52 +181,72 @@ export class EnvOtpTransport implements OtpTransport {
 
     const webhookUrl = this.env.SCIP_OTP_SMS_WEBHOOK_URL!.trim();
     const webhookToken = this.env.SCIP_OTP_SMS_AUTH_TOKEN!.trim();
-    const res = await this.fetchFn(webhookUrl, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${webhookToken}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        to: normalizeIndianMobile(params.destination),
-        message: `Your SCIP verification code is ${params.code}. Valid for ${params.expiresMinutes} minutes.`,
-      }),
-    });
+    let res: Response;
+    try {
+      res = await this.fetchWithTimeout(webhookUrl, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${webhookToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          to: normalizeIndianMobile(params.destination),
+          message: `Your SCIP verification code is ${params.code}. Valid for ${params.expiresMinutes} minutes.`,
+        }),
+      });
+    } catch {
+      return { delivered: false, providerName: 'webhook', error: 'SMS webhook request failed.' };
+    }
     if (!res.ok) {
       return { delivered: false, providerName: 'webhook', error: `SMS webhook failed (${res.status}).` };
     }
     return { delivered: true, providerName: 'webhook' };
   }
+
+  private async fetchWithTimeout(url: string, init: RequestInit): Promise<Response> {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 10_000);
+    try {
+      return await this.fetchFn(url, { ...init, signal: controller.signal, redirect: 'error' });
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
 }
 
 export class OtpVerificationService {
-  private readonly hmacSecret: string;
+  private readonly hmacSecret: string | null;
 
   constructor(
     private readonly db: ScipStore,
     private readonly transport: OtpTransport = new EnvOtpTransport(),
     secret?: string
   ) {
-    this.hmacSecret =
-      secret ||
-      process.env.SCIP_OTP_HMAC_SECRET?.trim() ||
-      process.env.SCIP_TOKEN_SECRET?.trim() ||
-      crypto.randomBytes(32).toString('hex');
+    const configuredSecret = (secret ?? process.env.SCIP_OTP_HMAC_SECRET)?.trim() ?? '';
+    this.hmacSecret = Buffer.byteLength(configuredSecret, 'utf8') >= 32 ? configuredSecret : null;
   }
 
   public getStatus(): OtpProviderStatus {
+    const providerStatus = this.transport.getStatus();
+    const secretConfigured = this.hmacSecret !== null;
     return {
-      ...this.transport.getStatus(),
+      emailConfigured: secretConfigured && providerStatus.emailConfigured,
+      smsConfigured: secretConfigured && providerStatus.smsConfigured,
+      emailProvider: secretConfigured ? providerStatus.emailProvider : 'not_configured',
+      smsProvider: secretConfigured ? providerStatus.smsProvider : 'not_configured',
       otpTtlSeconds: OTP_TTL_SECONDS,
       resendCooldownSeconds: RESEND_COOLDOWN_SECONDS,
       maxAttempts: MAX_OTP_ATTEMPTS,
     };
   }
 
-  public hashOtpCode(userId: string, channel: OtpChannel, target: string, code: string): string {
+  public hashOtpCode(challengeId: string, userId: string, channel: OtpChannel, target: string, code: string): string {
+    if (!this.hmacSecret) {
+      throw new Error('SCIP_OTP_HMAC_SECRET must contain at least 32 bytes before OTP can be enabled.');
+    }
     return crypto
       .createHmac('sha256', this.hmacSecret)
-      .update(`${userId}:${channel}:${target.trim().toLowerCase()}:${code}`)
+      .update(JSON.stringify([challengeId, userId, channel, target.trim().toLowerCase(), code]))
       .digest('hex');
   }
 
@@ -272,12 +258,12 @@ export class OtpVerificationService {
     | { ok: true; channel: OtpChannel; maskedTarget: string; expiresAt: string; resendAvailableAt: string }
     | { ok: false; status: number; code: string; error: string; retryAfterSeconds?: number }
   > {
-    if (!this.transport.isChannelConfigured(params.channel)) {
+    if (!this.hmacSecret || !this.transport.isChannelConfigured(params.channel)) {
       return {
         ok: false,
         status: 503,
         code: 'not_configured',
-        error: `${params.channel === 'email' ? 'Email' : 'SMS'} OTP verification provider is not configured on this server.`,
+        error: `${params.channel === 'email' ? 'Email' : 'SMS'} OTP verification is not configured on this server.`,
       };
     }
 
@@ -300,9 +286,58 @@ export class OtpVerificationService {
     }
 
     const nowMs = params.nowMs ?? Date.now();
-    const latest = await this.db.getLatestVerificationChallenge(userRow.id, params.channel);
-    if (latest && !latest.consumedAt && Date.parse(latest.resendAvailableAt) > nowMs) {
-      const retryAfterSeconds = Math.max(1, Math.ceil((Date.parse(latest.resendAvailableAt) - nowMs) / 1000));
+    const code = String(crypto.randomInt(100000, 1000000));
+    const maskedTarget = params.channel === 'email' ? maskEmail(destination) : maskPhone(destination);
+    const createdAt = new Date(nowMs).toISOString();
+    const expiresAt = new Date(nowMs + OTP_TTL_SECONDS * 1000).toISOString();
+    const resendAvailableAt = new Date(nowMs + RESEND_COOLDOWN_SECONDS * 1000).toISOString();
+    const challengeId = `OTP-${crypto.randomUUID()}`;
+    const challenge: OtpChallengeRecord = {
+      id: challengeId,
+      userId: userRow.id,
+      channel: params.channel,
+      targetMasked: maskedTarget,
+      codeHash: this.hashOtpCode(challengeId, userRow.id, params.channel, destination, code),
+      attempts: 0,
+      maxAttempts: MAX_OTP_ATTEMPTS,
+      expiresAt,
+      resendAvailableAt,
+      consumedAt: null,
+      createdAt,
+    };
+
+    const issueResult = await this.db.withTransaction(async () => {
+      await this.db.lockUserForVerification(userRow.id);
+      const currentUser = await this.db.getUserById(userRow.id);
+      const currentDestination = currentUser
+        ? params.channel === 'email'
+          ? currentUser.email
+          : currentUser.phone
+        : null;
+      if (!currentUser || currentDestination !== destination) {
+        return { changed: true as const };
+      }
+      const issued = await this.db.issueVerificationChallenge(challenge, nowMs);
+      if (!issued.created) return { cooldown: issued.retryAfterSeconds };
+      await this.db.insertAuditLog({
+        id: `AUD-${crypto.randomUUID()}`,
+        action: 'OTP_CHALLENGE_CREATED',
+        module: 'verification',
+        recordId: challenge.id,
+        userId: userRow.id,
+        userEmail: maskEmail(userRow.email),
+        userRole: userRow.role,
+        details: `Created ${params.channel} verification challenge for ${maskedTarget}`,
+        timestamp: createdAt,
+      });
+      return { issued: true as const };
+    });
+
+    if ('changed' in issueResult) {
+      return { ok: false, status: 409, code: 'target_changed', error: 'Contact details changed. Refresh and try again.' };
+    }
+    if ('cooldown' in issueResult) {
+      const retryAfterSeconds = issueResult.cooldown;
       return {
         ok: false,
         status: 429,
@@ -312,66 +347,45 @@ export class OtpVerificationService {
       };
     }
 
-    const code = String(crypto.randomInt(100000, 1000000));
-    const maskedTarget = params.channel === 'email' ? maskEmail(destination) : maskPhone(destination);
-    const createdAt = new Date(nowMs).toISOString();
-    const expiresAt = new Date(nowMs + OTP_TTL_SECONDS * 1000).toISOString();
-    const resendAvailableAt = new Date(nowMs + RESEND_COOLDOWN_SECONDS * 1000).toISOString();
-    const challenge: OtpChallengeRecord = {
-      id: `OTP-${nowMs}-${crypto.randomInt(1000, 9999)}`,
-      userId: userRow.id,
-      channel: params.channel,
-      targetMasked: maskedTarget,
-      codeHash: this.hashOtpCode(userRow.id, params.channel, destination, code),
-      attempts: 0,
-      maxAttempts: MAX_OTP_ATTEMPTS,
-      expiresAt,
-      resendAvailableAt,
-      consumedAt: null,
-      createdAt,
-    };
-
-    const delivery = await this.transport.sendCode({
-      channel: params.channel,
-      destination,
-      code,
-      expiresMinutes: Math.round(OTP_TTL_SECONDS / 60),
-    });
+    let delivery: OtpDeliveryResult;
+    try {
+      delivery = await this.transport.sendCode({
+        channel: params.channel,
+        destination,
+        code,
+        expiresMinutes: Math.round(OTP_TTL_SECONDS / 60),
+      });
+    } catch (error) {
+      delivery = {
+        delivered: false,
+        providerName: 'unknown',
+        error: error instanceof Error ? error.message : 'Provider request failed.',
+      };
+    }
 
     if (!delivery.delivered) {
-      await this.db.insertAuditLog({
-        id: `AUD-${Date.now()}-${crypto.randomInt(100, 999)}`,
-        action: 'OTP_DELIVERY_FAILED',
-        module: 'verification',
-        recordId: userRow.id,
-        userId: userRow.id,
-        userEmail: maskEmail(userRow.email),
-        userRole: userRow.role,
-        details: `OTP delivery failed for channel=${params.channel} target=${maskedTarget}`,
-        timestamp: createdAt,
+      await this.db.withTransaction(async () => {
+        await this.db.lockUserForVerification(userRow.id);
+        await this.db.consumeVerificationChallenge(challenge.id, createdAt, createdAt);
+        await this.db.insertAuditLog({
+          id: `AUD-${crypto.randomUUID()}`,
+          action: 'OTP_DELIVERY_FAILED',
+          module: 'verification',
+          recordId: challenge.id,
+          userId: userRow.id,
+          userEmail: maskEmail(userRow.email),
+          userRole: userRow.role,
+          details: `OTP delivery failed for channel=${params.channel} target=${maskedTarget}`,
+          timestamp: createdAt,
+        });
       });
       return {
         ok: false,
         status: 502,
         code: 'delivery_failed',
-        error: delivery.error || 'Unable to deliver verification code through configured provider.',
+        error: 'Unable to deliver verification code through the configured provider.',
       };
     }
-
-    await this.db.withTransaction(async () => {
-      await this.db.createVerificationChallenge(challenge);
-      await this.db.insertAuditLog({
-        id: `AUD-${Date.now()}-${crypto.randomInt(100, 999)}`,
-        action: 'OTP_CHALLENGE_ISSUED',
-        module: 'verification',
-        recordId: challenge.id,
-        userId: userRow.id,
-        userEmail: maskEmail(userRow.email),
-        userRole: userRow.role,
-        details: `Issued ${params.channel} verification code to ${maskedTarget} via ${delivery.providerName}`,
-        timestamp: createdAt,
-      });
-    });
 
     return {
       ok: true,
@@ -391,6 +405,10 @@ export class OtpVerificationService {
     | { ok: true; channel: OtpChannel }
     | { ok: false; status: number; code: string; error: string }
   > {
+    if (!this.hmacSecret) {
+      return { ok: false, status: 503, code: 'not_configured', error: 'OTP verification is not configured on this server.' };
+    }
+
     const userRow = await this.db.getUserById(params.userId);
     if (!userRow) {
       return { ok: false, status: 404, code: 'user_not_found', error: 'User account not found.' };
@@ -402,70 +420,49 @@ export class OtpVerificationService {
 
     const nowMs = params.nowMs ?? Date.now();
     const nowIso = new Date(nowMs).toISOString();
-    const challenge = await this.db.getLatestVerificationChallenge(userRow.id, params.channel);
-    if (!challenge || challenge.consumedAt) {
-      return {
-        ok: false,
-        status: 400,
-        code: 'no_active_challenge',
-        error: 'No active verification challenge found. Request a new code first.',
-      };
-    }
+    const outcome = await this.db.withTransaction(async () => {
+      await this.db.lockUserForVerification(params.userId);
+      const currentUser = await this.db.getUserById(params.userId);
+      if (!currentUser) return { state: 'user_not_found' as const };
+      const currentTarget = params.channel === 'email' ? currentUser.email : currentUser.phone;
+      if (!currentTarget) return { state: 'missing_target' as const };
 
-    if (Date.parse(challenge.expiresAt) <= nowMs) {
-      return {
-        ok: false,
-        status: 400,
-        code: 'otp_expired',
-        error: 'Verification code has expired. Please request a new code.',
-      };
-    }
+      const challenge = await this.db.getLatestVerificationChallenge(currentUser.id, params.channel);
+      if (!challenge || challenge.consumedAt) return { state: 'inactive' as const };
+      if (Date.parse(challenge.expiresAt) <= nowMs) return { state: 'expired' as const };
+      if (challenge.attempts >= challenge.maxAttempts) return { state: 'locked' as const };
 
-    if (challenge.attempts >= challenge.maxAttempts) {
-      return {
-        ok: false,
-        status: 429,
-        code: 'max_attempts_exceeded',
-        error: 'Too many incorrect verification attempts. Request a new code.',
-      };
-    }
+      const expectedHash = this.hashOtpCode(challenge.id, currentUser.id, params.channel, currentTarget, params.code.trim());
+      const expectedBuf = Buffer.from(challenge.codeHash, 'hex');
+      const actualBuf = Buffer.from(expectedHash, 'hex');
+      const matches = expectedBuf.length === actualBuf.length && crypto.timingSafeEqual(expectedBuf, actualBuf);
 
-    const expectedHash = this.hashOtpCode(userRow.id, params.channel, target, params.code.trim());
-    const expectedBuf = Buffer.from(challenge.codeHash, 'hex');
-    const actualBuf = Buffer.from(expectedHash, 'hex');
-    const matches = expectedBuf.length === actualBuf.length && crypto.timingSafeEqual(expectedBuf, actualBuf);
-
-    if (!matches) {
-      const nextAttempts = await this.db.incrementVerificationAttempt(challenge.id);
-      const remaining = Math.max(0, challenge.maxAttempts - nextAttempts);
-      await this.db.insertAuditLog({
-        id: `AUD-${Date.now()}-${crypto.randomInt(100, 999)}`,
-        action: 'OTP_VERIFICATION_FAILED',
-        module: 'verification',
-        recordId: challenge.id,
-        userId: userRow.id,
-        userEmail: maskEmail(userRow.email),
-        userRole: userRow.role,
-        details: `Invalid ${params.channel} OTP attempt (${nextAttempts}/${challenge.maxAttempts})`,
-        timestamp: nowIso,
-      });
-      return {
-        ok: false,
-        status: remaining === 0 ? 429 : 400,
-        code: remaining === 0 ? 'max_attempts_exceeded' : 'invalid_otp',
-        error:
-          remaining === 0
-            ? 'Maximum verification attempts exceeded. Request a new code.'
-            : `Incorrect verification code. ${remaining} attempt(s) remaining.`,
-      };
-    }
-
-    await this.db.withTransaction(async () => {
-      const consumed = await this.db.consumeVerificationChallenge(challenge.id, nowIso);
-      if (!consumed) {
-        throw new Error('OTP already consumed.');
+      if (!matches) {
+        const nextAttempts = await this.db.incrementVerificationAttempt(challenge.id, nowIso);
+        if (nextAttempts === null) {
+          const currentChallenge = await this.db.getLatestVerificationChallenge(currentUser.id, params.channel);
+          if (!currentChallenge || currentChallenge.consumedAt) return { state: 'inactive' as const };
+          if (Date.parse(currentChallenge.expiresAt) <= nowMs) return { state: 'expired' as const };
+          return { state: 'locked' as const };
+        }
+        await this.db.insertAuditLog({
+          id: `AUD-${crypto.randomUUID()}`,
+          action: 'OTP_VERIFICATION_FAILED',
+          module: 'verification',
+          recordId: challenge.id,
+          userId: currentUser.id,
+          userEmail: maskEmail(currentUser.email),
+          userRole: currentUser.role,
+          details: `Invalid ${params.channel} OTP attempt (${nextAttempts}/${challenge.maxAttempts})`,
+          timestamp: nowIso,
+        });
+        return { state: 'invalid' as const, remaining: Math.max(0, challenge.maxAttempts - nextAttempts) };
       }
-      const stripped = this.db.stripAuth(userRow);
+
+      const consumed = await this.db.consumeVerificationChallenge(challenge.id, nowIso, nowIso);
+      if (!consumed) return { state: 'inactive' as const };
+
+      const stripped = this.db.stripAuth(currentUser);
       await this.db.upsertUser({
         ...stripped,
         emailVerified: params.channel === 'email' ? true : stripped.emailVerified,
@@ -473,18 +470,48 @@ export class OtpVerificationService {
         updatedAt: nowIso,
       });
       await this.db.insertAuditLog({
-        id: `AUD-${Date.now()}-${crypto.randomInt(100, 999)}`,
+        id: `AUD-${crypto.randomUUID()}`,
         action: 'OTP_VERIFICATION_CONFIRMED',
         module: 'verification',
         recordId: challenge.id,
-        userId: userRow.id,
-        userEmail: maskEmail(userRow.email),
-        userRole: userRow.role,
+        userId: currentUser.id,
+        userEmail: maskEmail(currentUser.email),
+        userRole: currentUser.role,
         details: `Verified ${params.channel} ownership for ${challenge.targetMasked}`,
         timestamp: nowIso,
       });
+      return { state: 'verified' as const };
     });
 
-    return { ok: true, channel: params.channel };
+    if (outcome.state === 'verified') return { ok: true, channel: params.channel };
+    if (outcome.state === 'user_not_found') {
+      return { ok: false, status: 404, code: 'user_not_found', error: 'User account not found.' };
+    }
+    if (outcome.state === 'missing_target') {
+      return { ok: false, status: 400, code: 'missing_target', error: 'No target address registered for verification.' };
+    }
+    if (outcome.state === 'expired') {
+      return { ok: false, status: 400, code: 'otp_expired', error: 'Verification code has expired. Please request a new code.' };
+    }
+    if (outcome.state === 'locked') {
+      return { ok: false, status: 429, code: 'max_attempts_exceeded', error: 'Too many incorrect verification attempts. Request a new code.' };
+    }
+    if (outcome.state === 'invalid') {
+      return {
+        ok: false,
+        status: outcome.remaining === 0 ? 429 : 400,
+        code: outcome.remaining === 0 ? 'max_attempts_exceeded' : 'invalid_otp',
+        error:
+          outcome.remaining === 0
+            ? 'Maximum verification attempts exceeded. Request a new code.'
+            : `Incorrect verification code. ${outcome.remaining} attempt(s) remaining.`,
+      };
+    }
+    return {
+      ok: false,
+      status: 400,
+      code: 'no_active_challenge',
+      error: 'No active verification challenge found. Request a new code first.',
+    };
   }
 }

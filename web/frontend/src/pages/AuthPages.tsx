@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import React, { useEffect, useState } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Shield } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { extractFieldErrors } from '../lib/api';
@@ -10,11 +10,24 @@ import {
   validatePassword,
   validateRequiredText,
 } from '../lib/validation';
-import { ErrorAlert, FieldError } from '../components/UiPrimitives';
+import { ErrorAlert, FieldError, SuccessAlert } from '../components/UiPrimitives';
+import {
+  completeEmailOtpIfPresent,
+  completePhoneOtp,
+  firebaseAuthEnabled,
+  sendEmailOtp,
+  sendPhoneOtp,
+  signInWithGoogle,
+} from '../lib/firebaseAuth';
 
 export function LoginPage() {
-  const { login, claimAdmin, needsAdminClaim } = useAuth();
+  const { login, loginWithFirebase, claimAdmin, needsAdminClaim } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
+  const registrationNotice =
+    typeof (location.state as { registrationNotice?: unknown } | null)?.registrationNotice === 'string'
+      ? (location.state as { registrationNotice: string }).registrationNotice
+      : null;
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -22,6 +35,30 @@ export function LoginPage() {
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [providerLoading, setProviderLoading] = useState(false);
+  const [providerError, setProviderError] = useState<string | null>(null);
+  const [emailOtpSent, setEmailOtpSent] = useState(false);
+  const [phone, setPhone] = useState('');
+  const [phoneOtpSent, setPhoneOtpSent] = useState(false);
+  const [phoneOtpCode, setPhoneOtpCode] = useState('');
+
+  useEffect(() => {
+    if (!firebaseAuthEnabled) return;
+    void (async () => {
+      try {
+        const credential = await completeEmailOtpIfPresent();
+        if (!credential) return;
+        setProviderLoading(true);
+        const idToken = await credential.user.getIdToken(true);
+        const user = await loginWithFirebase(idToken);
+        navigate(user.role === 'citizen' ? '/citizen/dashboard' : '/operations');
+      } catch (err) {
+        setProviderError(err instanceof Error ? err.message : 'Email sign-in failed.');
+      } finally {
+        setProviderLoading(false);
+      }
+    })();
+  }, [loginWithFirebase, navigate]);
 
   const routeAfterLogin = (role: string) => {
     navigate(role === 'citizen' ? '/citizen/dashboard' : '/operations');
@@ -36,6 +73,77 @@ export function LoginPage() {
       return next;
     });
     return msg;
+  };
+
+  const completeFirebaseSignIn = async (credential: { user: { getIdToken: (forceRefresh?: boolean) => Promise<string> } }) => {
+    setProviderLoading(true);
+    setProviderError(null);
+    try {
+      const idToken = await credential.user.getIdToken(true);
+      const user = await loginWithFirebase(idToken);
+      routeAfterLogin(user.role);
+    } catch (err) {
+      setProviderError(err instanceof Error ? err.message : 'Firebase sign-in failed.');
+    } finally {
+      setProviderLoading(false);
+    }
+  };
+
+  const handleGoogleSignIn = async () => {
+    if (providerLoading) return;
+    try {
+      await completeFirebaseSignIn(await signInWithGoogle());
+    } catch (err) {
+      setProviderError(err instanceof Error ? err.message : 'Google sign-in failed.');
+    }
+  };
+
+  const handleSendEmailOtp = async () => {
+    const emailErr = validateEmail(email);
+    if (emailErr) {
+      setFieldErrors((prev) => ({ ...prev, email: emailErr }));
+      return;
+    }
+    setProviderLoading(true);
+    setProviderError(null);
+    try {
+      await sendEmailOtp(email.trim());
+      setEmailOtpSent(true);
+    } catch (err) {
+      setProviderError(err instanceof Error ? err.message : 'Unable to send the email sign-in link.');
+    } finally {
+      setProviderLoading(false);
+    }
+  };
+
+  const handleSendPhoneOtp = async () => {
+    const normalized = normalizeIndianMobile(phone);
+    if (!normalized) {
+      setProviderError('Enter a valid Indian mobile number.');
+      return;
+    }
+    setProviderLoading(true);
+    setProviderError(null);
+    try {
+      await sendPhoneOtp(normalized);
+      setPhoneOtpSent(true);
+    } catch (err) {
+      setProviderError(err instanceof Error ? err.message : 'Unable to send the SMS code.');
+    } finally {
+      setProviderLoading(false);
+    }
+  };
+
+  const handleConfirmPhoneOtp = async () => {
+    if (!/^\d{6}$/.test(phoneOtpCode)) {
+      setProviderError('Enter the 6-digit SMS code.');
+      return;
+    }
+    try {
+      await completeFirebaseSignIn(await completePhoneOtp(phoneOtpCode));
+    } catch (err) {
+      setProviderError(err instanceof Error ? err.message : 'SMS verification failed.');
+    }
   };
 
   const handleLogin = async (e: React.FormEvent) => {
@@ -91,6 +199,7 @@ export function LoginPage() {
         </p>
       </div>
 
+      {registrationNotice && <SuccessAlert message={registrationNotice} />}
       {error && <ErrorAlert message={error} />}
 
       {needsAdminClaim && (
@@ -136,6 +245,73 @@ export function LoginPage() {
             Claim & Sign In as Super Admin
           </button>
         </form>
+      )}
+
+      {firebaseAuthEnabled && (
+        <div className="rounded-lg border border-slate-200 bg-white p-5 space-y-3">
+          <div className="text-xs font-semibold text-[#0F2537]">Sign in with Firebase</div>
+          {providerError && <ErrorAlert message={providerError} />}
+          {emailOtpSent && (
+            <SuccessAlert message="Email sign-in link sent. Open it on this device to complete sign-in." />
+          )}
+          <button
+            type="button"
+            disabled={providerLoading}
+            onClick={handleGoogleSignIn}
+            className="w-full rounded-md border border-slate-300 bg-white px-3 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+          >
+            Continue with Google
+          </button>
+          <button
+            type="button"
+            disabled={providerLoading || !email}
+            onClick={handleSendEmailOtp}
+            className="w-full rounded-md border border-teal-200 bg-teal-50 px-3 py-2.5 text-sm font-medium text-[#0F766E] hover:bg-teal-100 disabled:opacity-50"
+          >
+            Send email sign-in link
+          </button>
+          <div className="grid grid-cols-1 gap-2">
+            <input
+              type="tel"
+              value={phone}
+              onChange={(event) => setPhone(event.target.value)}
+              placeholder="+91 9811001122"
+              aria-label="Firebase SMS mobile number"
+              className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm"
+            />
+            <button
+              type="button"
+              disabled={providerLoading || !phone}
+              onClick={handleSendPhoneOtp}
+              className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 disabled:opacity-50"
+            >
+              Send SMS code
+            </button>
+            {phoneOtpSent && (
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  value={phoneOtpCode}
+                  onChange={(event) => setPhoneOtpCode(event.target.value)}
+                  placeholder="6-digit code"
+                  aria-label="SMS verification code"
+                  className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm"
+                />
+                <button
+                  type="button"
+                  disabled={providerLoading}
+                  onClick={handleConfirmPhoneOtp}
+                  className="rounded-md bg-[#0F2537] px-3 py-2 text-sm font-medium text-white disabled:opacity-50"
+                >
+                  Verify
+                </button>
+              </div>
+            )}
+          </div>
+          <div id="firebase-recaptcha" />
+        </div>
       )}
 
       <form noValidate onSubmit={handleLogin} className="rounded-lg border border-slate-200 bg-white p-5 space-y-4">
@@ -194,16 +370,22 @@ export function RegisterPage() {
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const validateField = (field: 'name' | 'email' | 'phone' | 'password', value: string): string | null => {
+  const validateField = (
+    field: 'name' | 'email' | 'phone' | 'password' | 'confirmPassword',
+    value: string
+  ): string | null => {
     let msg: string | null = null;
     if (field === 'name') msg = validateRequiredText(value, 'Full name', 2, 100);
     else if (field === 'email') msg = validateEmail(value);
     else if (field === 'phone') msg = validateOptionalIndianMobile(value);
     else if (field === 'password') msg = validatePassword(value, true);
+    else if (!value) msg = 'Please confirm your password.';
+    else if (value !== password) msg = 'Passwords do not match.';
 
     setFieldErrors((prev) => {
       const next = { ...prev };
@@ -222,10 +404,12 @@ export function RegisterPage() {
     const em = validateEmail(email);
     const ph = validateOptionalIndianMobile(phone);
     const pw = validatePassword(password, true);
+    const cpw = !confirmPassword ? 'Please confirm your password.' : confirmPassword !== password ? 'Passwords do not match.' : null;
     if (n) errs.name = n;
     if (em) errs.email = em;
     if (ph) errs.phone = ph;
     if (pw) errs.password = pw;
+    if (cpw) errs.confirmPassword = cpw;
     setFieldErrors(errs);
     if (Object.keys(errs).length > 0) return;
 
@@ -236,9 +420,15 @@ export function RegisterPage() {
         name: name.trim(),
         email: email.trim(),
         password,
+        confirmPassword,
         phone: phone.trim() ? normalizeIndianMobile(phone) : undefined,
       });
-      navigate('/citizen/dashboard');
+      navigate('/login', {
+        state: {
+          registrationNotice:
+            'Registration request received. Sign in, then use Account Profile to request verification codes. Contacts stay unverified until a configured provider accepts a code and you confirm it.',
+        },
+      });
     } catch (err) {
       setFieldErrors((prev) => ({ ...prev, ...extractFieldErrors(err) }));
       setError(err instanceof Error ? err.message : 'Registration failed.');
@@ -316,6 +506,21 @@ export function RegisterPage() {
                 className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-[#0F766E] focus:outline-none"
               />
               <FieldError id="reg-password-error" message={fieldErrors.password} />
+            </div>
+            <div className="space-y-1.5">
+              <label htmlFor="reg-confirm-password" className="block text-xs font-medium text-slate-700">Confirm Password</label>
+              <input
+                id="reg-confirm-password"
+                type="password"
+                autoComplete="new-password"
+                aria-invalid={Boolean(fieldErrors.confirmPassword)}
+                aria-describedby={fieldErrors.confirmPassword ? 'reg-confirm-password-error' : undefined}
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                onBlur={() => validateField('confirmPassword', confirmPassword)}
+                className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-[#0F766E] focus:outline-none"
+              />
+              <FieldError id="reg-confirm-password-error" message={fieldErrors.confirmPassword} />
             </div>
             <button
               type="submit"

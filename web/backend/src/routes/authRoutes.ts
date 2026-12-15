@@ -11,6 +11,7 @@ import {
   verifyPassword,
 } from '../security/auth.js';
 import { OtpVerificationService } from '../security/otpVerification.js';
+import { isFirebaseAuthConfigured, verifyFirebaseIdToken } from '../security/firebaseAuth.js';
 import {
   BootstrapAdminSchema,
   formatZodError,
@@ -36,6 +37,104 @@ export function createAuthRoutes(
   const router = Router();
   const otpService = options.otpService ?? new OtpVerificationService(db);
   const otpRateLimiter: RequestHandler = options.otpRateLimiter ?? ((_req, _res, next) => next());
+
+  router.post(
+    '/firebase/session',
+    asyncHandler(async (req, res) => {
+      if (!isFirebaseAuthConfigured()) {
+        res.status(503).json({ error: 'Firebase authentication is not configured.' });
+        return;
+      }
+
+      const authHeader = req.headers.authorization;
+      if (!authHeader?.startsWith('Bearer ')) {
+        res.status(401).json({ error: 'A Firebase ID token is required.' });
+        return;
+      }
+
+      let decoded;
+      try {
+        decoded = await verifyFirebaseIdToken(authHeader.slice(7).trim());
+      } catch {
+        res.status(401).json({ error: 'Firebase authentication failed.' });
+        return;
+      }
+
+      const email = typeof decoded.email === 'string' ? decoded.email.trim().toLowerCase() : '';
+      const phone = typeof decoded.phone_number === 'string' ? decoded.phone_number : null;
+      if (!email && !phone) {
+        res.status(401).json({ error: 'Firebase authentication did not provide an identity.' });
+        return;
+      }
+
+      const lookupEmail = email || `firebase-${decoded.uid}@scip.invalid`;
+      let userRow = await db.getUserByEmail(lookupEmail);
+
+      if (!userRow) {
+        const now = new Date().toISOString();
+        const newUser: User = {
+          id: `USR-CIT-${crypto.randomInt(1000, 9999)}`,
+          name: typeof decoded.name === 'string' && decoded.name.trim() ? decoded.name.trim() : 'Citizen',
+          email: lookupEmail,
+          role: 'citizen',
+          departmentId: null,
+          departmentName: null,
+          phone,
+          status: 'active',
+          emailVerified: Boolean(decoded.email_verified && email),
+          phoneVerified: Boolean(phone),
+          preferredLanguage: 'EN',
+          createdAt: now,
+          updatedAt: now,
+        };
+        await db.withTransaction(async () => {
+          await db.upsertUser(newUser);
+          await db.insertAuditLog({
+            id: `AUD-${Date.now()}-${crypto.randomInt(100, 999)}`,
+            action: 'USER_REGISTERED_FIREBASE',
+            module: 'auth',
+            recordId: newUser.id,
+            userId: newUser.id,
+            userEmail: maskEmail(newUser.email),
+            userRole: 'citizen',
+            details: 'Citizen authenticated with Firebase.',
+            timestamp: now,
+          });
+        });
+        userRow = await db.getUserByEmail(lookupEmail);
+      } else if (userRow.status === 'active') {
+        const stripped = db.stripAuth(userRow);
+        await db.upsertUser({
+          ...stripped,
+          phone: phone ?? stripped.phone,
+          emailVerified: stripped.emailVerified || Boolean(decoded.email_verified && email),
+          phoneVerified: stripped.phoneVerified || Boolean(phone),
+          updatedAt: new Date().toISOString(),
+        });
+        userRow = await db.getUserByEmail(lookupEmail);
+      }
+
+      if (!userRow || userRow.status !== 'active') {
+        res.status(403).json({ error: 'This account is suspended or unavailable.' });
+        return;
+      }
+
+      const safeUser = db.stripAuth(userRow);
+      await db.insertAuditLog({
+        id: `AUD-${Date.now()}-${crypto.randomInt(100, 999)}`,
+        action: 'LOGIN_SUCCESS_FIREBASE',
+        module: 'auth',
+        recordId: safeUser.id,
+        userId: safeUser.id,
+        userEmail: maskEmail(safeUser.email),
+        userRole: safeUser.role,
+        details: 'Successful Firebase authentication',
+        timestamp: new Date().toISOString(),
+      });
+
+      res.json({ token: signAuthToken(safeUser.id), user: safeUser });
+    })
+  );
 
   router.get(
     '/bootstrap-status',
@@ -119,9 +218,10 @@ export function createAuthRoutes(
         return;
       }
 
+      const passwordHash = hashPassword(parsed.data.password);
       const existing = await db.getUserByEmail(parsed.data.email);
       if (existing) {
-        res.status(409).json({ error: 'An account with this email already exists.' });
+        res.status(202).json({ message: 'Registration request received. You can now sign in if the supplied details are eligible.' });
         return;
       }
 
@@ -144,7 +244,7 @@ export function createAuthRoutes(
       };
 
       await db.withTransaction(async () => {
-        await db.upsertUser(newUser, hashPassword(parsed.data.password));
+        await db.upsertUser(newUser, passwordHash);
         await db.insertAuditLog({
           id: `AUD-${Date.now()}-${crypto.randomInt(100, 999)}`,
           action: 'USER_REGISTERED',
@@ -158,11 +258,8 @@ export function createAuthRoutes(
         });
       });
 
-      const token = signAuthToken(newUser.id);
-      res.status(201).json({
-        token,
-        user: newUser,
-        verificationProviders: otpService.getStatus(),
+      res.status(202).json({
+        message: 'Registration request received. You can now sign in if the supplied details are eligible.',
       });
     })
   );
@@ -247,36 +344,43 @@ export function createAuthRoutes(
         });
         return;
       }
-      const existing = await db.getUserById(req.user!.id);
-      if (!existing) {
-        res.status(404).json({ error: 'User not found.' });
-        return;
-      }
-      const nextPhone = parsed.data.phone !== undefined ? parsed.data.phone : existing.phone;
-      const phoneChanged = nextPhone !== existing.phone;
       const now = new Date().toISOString();
-      const updated: User = {
-        ...db.stripAuth(existing),
-        name: parsed.data.name ?? existing.name,
-        phone: nextPhone,
-        phoneVerified: phoneChanged ? false : existing.phoneVerified,
-        preferredLanguage: parsed.data.preferredLanguage ?? existing.preferredLanguage,
-        updatedAt: now,
-      };
+      let updated: User | null = null;
       await db.withTransaction(async () => {
-        await db.upsertUser(updated);
+        await db.lockUserForVerification(req.user!.id);
+        const existing = await db.getUserById(req.user!.id);
+        if (!existing) return;
+        const nextPhone = parsed.data.phone !== undefined ? parsed.data.phone : existing.phone;
+        const phoneChanged = nextPhone !== existing.phone;
+        const userUpdate: User = {
+          ...db.stripAuth(existing),
+          name: parsed.data.name ?? existing.name,
+          phone: nextPhone,
+          phoneVerified: phoneChanged ? false : existing.phoneVerified,
+          preferredLanguage: parsed.data.preferredLanguage ?? existing.preferredLanguage,
+          updatedAt: now,
+        };
+        updated = userUpdate;
+        await db.upsertUser(userUpdate);
+        if (phoneChanged) {
+          await db.invalidateVerificationChallenges(userUpdate.id, 'sms', now);
+        }
         await db.insertAuditLog({
           id: `AUD-${Date.now()}-${crypto.randomInt(100, 999)}`,
           action: 'PROFILE_UPDATED',
           module: 'auth',
-          recordId: updated.id,
-          userId: updated.id,
-          userEmail: maskEmail(updated.email),
-          userRole: updated.role,
-          details: `Updated profile${phoneChanged ? ` (mobile changed to ${maskPhone(updated.phone)}, re-verification required)` : ''}`,
+          recordId: userUpdate.id,
+          userId: userUpdate.id,
+          userEmail: maskEmail(userUpdate.email),
+          userRole: userUpdate.role,
+          details: `Updated profile${phoneChanged ? ` (mobile changed to ${maskPhone(userUpdate.phone)}, re-verification required)` : ''}`,
           timestamp: now,
         });
       });
+      if (!updated) {
+        res.status(404).json({ error: 'User not found.' });
+        return;
+      }
       res.json({ user: updated });
     })
   );

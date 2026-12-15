@@ -124,9 +124,7 @@ describe('SCIP Web Platform Integration & Contract Suite', () => {
         preferredLanguage: 'EN',
       },
     });
-    assert.equal(reg1.status, 201);
-    assert.equal(reg1.data.user.role, 'citizen');
-    citizen1Token = reg1.data.token;
+    assert.equal(reg1.status, 202);
 
     const reg2 = await apiJson('/auth/register', {
       method: 'POST',
@@ -137,8 +135,13 @@ describe('SCIP Web Platform Integration & Contract Suite', () => {
         preferredLanguage: 'HI',
       },
     });
-    assert.equal(reg2.status, 201);
-    citizen2Token = reg2.data.token;
+    assert.equal(reg2.status, 202);
+    const login2 = await apiJson('/auth/login', {
+      method: 'POST',
+      body: { email: 'citizen.two@example.com', password: 'CitizenPassword#2' },
+    });
+    assert.equal(login2.status, 200);
+    citizen2Token = login2.data.token;
 
     const badLogin = await apiJson('/auth/login', {
       method: 'POST',
@@ -152,6 +155,8 @@ describe('SCIP Web Platform Integration & Contract Suite', () => {
     });
     assert.equal(goodLogin.status, 200);
     assert.ok(goodLogin.data.token);
+    assert.equal(goodLogin.data.user.role, 'citizen');
+    citizen1Token = goodLogin.data.token;
 
     const prof = await apiJson('/auth/profile', {
       method: 'PATCH',

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { CheckCheck, ShieldAlert, ShieldCheck } from 'lucide-react';
 import {
+  ApiError,
   apiRequest,
   confirmVerificationOtp,
   extractFieldErrors,
@@ -117,13 +118,19 @@ export function CitizenProfilePage() {
   const [otpError, setOtpError] = useState<string | null>(null);
   const [otpSuccess, setOtpSuccess] = useState<string | null>(null);
   const [otpBusy, setOtpBusy] = useState(false);
+  const [resendAvailableAt, setResendAvailableAt] = useState<Record<'email' | 'sms', string | null>>({
+    email: null,
+    sms: null,
+  });
+  const [clock, setClock] = useState(Date.now());
 
   const loadVerificationStatus = async () => {
     try {
       const s = await getVerificationStatus();
       setVerStatus(s);
-    } catch {
-      // ignore gracefully if unavailable
+      setOtpError(null);
+    } catch (err) {
+      setOtpError(err instanceof Error ? `Unable to load verification status: ${err.message}` : 'Unable to load verification status.');
     }
   };
 
@@ -132,6 +139,11 @@ export function CitizenProfilePage() {
       void loadVerificationStatus();
     }
   }, [user]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setClock(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   if (!user) return null;
 
@@ -190,12 +202,27 @@ export function CitizenProfilePage() {
       const res = await requestVerificationOtp(channel);
       setOtpChannel(channel);
       setOtpCode('');
+      setResendAvailableAt((current) => ({ ...current, [channel]: res.resendAvailableAt }));
       setOtpSuccess(`Verification code sent to ${res.maskedTarget}.`);
     } catch (err) {
+      if (err instanceof ApiError) {
+        const retryAfterSeconds = err.retryAfterSeconds;
+        if (typeof retryAfterSeconds === 'number' && retryAfterSeconds > 0) {
+          setResendAvailableAt((current) => ({
+            ...current,
+            [channel]: new Date(Date.now() + retryAfterSeconds * 1000).toISOString(),
+          }));
+        }
+      }
       setOtpError(err instanceof Error ? err.message : 'Unable to request verification code.');
     } finally {
       setOtpBusy(false);
     }
+  };
+
+  const cooldownSeconds = (channel: 'email' | 'sms') => {
+    const until = resendAvailableAt[channel];
+    return until ? Math.max(0, Math.ceil((Date.parse(until) - clock) / 1000)) : 0;
   };
 
   const handleConfirmOtp = async (e: React.FormEvent) => {
@@ -315,11 +342,17 @@ export function CitizenProfilePage() {
             {!user.emailVerified && (
               <button
                 type="button"
-                disabled={otpBusy || !verStatus?.providers.email.configured}
+                disabled={otpBusy || !verStatus?.providers.email.configured || cooldownSeconds('email') > 0}
                 onClick={() => void handleSendOtp('email')}
                 className="rounded-md border border-slate-300 px-3 py-1.5 text-xs font-medium text-[#0F2537] hover:bg-slate-50 disabled:opacity-50"
               >
-                {verStatus?.providers.email.configured ? 'Send Email OTP' : 'Provider Not Configured'}
+                {!verStatus?.providers.email.configured
+                  ? 'Provider Not Configured'
+                  : cooldownSeconds('email') > 0
+                    ? `Resend in ${cooldownSeconds('email')}s`
+                    : otpChannel === 'email'
+                      ? 'Resend Email OTP'
+                      : 'Send Email OTP'}
               </button>
             )}
           </div>
@@ -343,14 +376,18 @@ export function CitizenProfilePage() {
             {!user.phoneVerified && (
               <button
                 type="button"
-                disabled={otpBusy || !user.phone || !verStatus?.providers.sms.configured}
+                disabled={otpBusy || !user.phone || !verStatus?.providers.sms.configured || cooldownSeconds('sms') > 0}
                 onClick={() => void handleSendOtp('sms')}
                 className="rounded-md border border-slate-300 px-3 py-1.5 text-xs font-medium text-[#0F2537] hover:bg-slate-50 disabled:opacity-50"
               >
                 {!user.phone
                   ? 'Add Mobile First'
                   : verStatus?.providers.sms.configured
-                    ? 'Send SMS OTP'
+                    ? cooldownSeconds('sms') > 0
+                      ? `Resend in ${cooldownSeconds('sms')}s`
+                      : otpChannel === 'sms'
+                        ? 'Resend SMS OTP'
+                        : 'Send SMS OTP'
                     : 'Provider Not Configured'}
               </button>
             )}

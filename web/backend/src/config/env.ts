@@ -38,6 +38,7 @@ export interface RuntimeConfig {
     accessKeyId: string;
     secretAccessKey: string;
   } | null;
+  hasOtpHmacSecret: boolean;
   hasEmailOtpProvider: boolean;
   hasSmsOtpProvider: boolean;
 }
@@ -328,14 +329,29 @@ export function validateRuntimeConfig(
     warnings.push('SCIP_STORAGE_BACKEND is "local"; configure SCIP_STORAGE_BACKEND=r2 for Cloudflare R2 object storage in production.');
   }
 
-  const hasEmailOtpProvider = Boolean(
+  const rawOtpEmailConfigured = Boolean(
     env.SCIP_OTP_EMAIL_HOST?.trim() &&
       env.SCIP_OTP_EMAIL_FROM?.trim() &&
       env.SCIP_OTP_EMAIL_USER?.trim() &&
       env.SCIP_OTP_EMAIL_PASS?.trim()
   );
+  const otpEmailPort = Number(env.SCIP_OTP_EMAIL_PORT?.trim() || '465');
+  const hasOtpHmacSecret = Buffer.byteLength(env.SCIP_OTP_HMAC_SECRET?.trim() || '', 'utf8') >= 32;
+  const hasEmailOtpProvider =
+    hasOtpHmacSecret &&
+    rawOtpEmailConfigured &&
+    Number.isInteger(otpEmailPort) &&
+    otpEmailPort > 0 &&
+    otpEmailPort <= 65535;
   const smsMode = env.SCIP_OTP_SMS_PROVIDER?.trim().toLowerCase() || '';
-  const hasSmsOtpProvider =
+  let hasHttpsSmsWebhook = false;
+  try {
+    const webhook = new URL(env.SCIP_OTP_SMS_WEBHOOK_URL?.trim() || '');
+    hasHttpsSmsWebhook = webhook.protocol === 'https:' && !webhook.username && !webhook.password;
+  } catch {
+    hasHttpsSmsWebhook = false;
+  }
+  const rawSmsOtpConfigured =
     (smsMode === 'twilio' &&
       Boolean(
         env.SCIP_OTP_SMS_ACCOUNT_SID?.trim() &&
@@ -343,7 +359,12 @@ export function validateRuntimeConfig(
           env.SCIP_OTP_SMS_FROM?.trim()
       )) ||
     (smsMode === 'webhook' &&
-      Boolean(env.SCIP_OTP_SMS_WEBHOOK_URL?.trim() && env.SCIP_OTP_SMS_AUTH_TOKEN?.trim()));
+        Boolean(hasHttpsSmsWebhook && env.SCIP_OTP_SMS_AUTH_TOKEN?.trim()));
+  const hasSmsOtpProvider = hasOtpHmacSecret && rawSmsOtpConfigured;
+
+  if (strict && (rawOtpEmailConfigured || rawSmsOtpConfigured) && !hasOtpHmacSecret) {
+    warnings.push('OTP delivery providers are configured, but SCIP_OTP_HMAC_SECRET must contain at least 32 bytes before OTP can be enabled.');
+  }
 
   return {
     valid: errors.length === 0,
@@ -379,6 +400,7 @@ export function validateRuntimeConfig(
       llmMaxConcurrent,
       storageBackend,
       r2Config,
+      hasOtpHmacSecret,
       hasEmailOtpProvider,
       hasSmsOtpProvider,
     },

@@ -2489,7 +2489,26 @@ export class PostgresScipStore implements ScipStore {
     );
   }
 
-  public async createVerificationChallenge(record: OtpChallengeRecord): Promise<void> {
+  public async lockUserForVerification(userId: string): Promise<void> {
+    await this.pg.query('SELECT id FROM users WHERE id = $1 FOR UPDATE', [userId]);
+  }
+
+  public async issueVerificationChallenge(
+    record: OtpChallengeRecord,
+    nowMs: number
+  ): Promise<{ created: true } | { created: false; retryAfterSeconds: number }> {
+    const latest = await this.getLatestVerificationChallenge(record.userId, record.channel);
+    if (latest) {
+      const remainingMs = Date.parse(latest.resendAvailableAt) - nowMs;
+      if (remainingMs > 0) {
+        return { created: false, retryAfterSeconds: Math.max(1, Math.ceil(remainingMs / 1000)) };
+      }
+    }
+    await this.pg.query(
+      `UPDATE verification_challenges SET consumed_at = $1
+       WHERE user_id = $2 AND channel = $3 AND consumed_at IS NULL`,
+      [record.createdAt, record.userId, record.channel]
+    );
     await this.pg.query(
       `INSERT INTO verification_challenges (
          id, user_id, channel, target_masked, code_hash, attempts, max_attempts,
@@ -2508,6 +2527,15 @@ export class PostgresScipStore implements ScipStore {
         record.consumedAt,
         record.createdAt,
       ]
+    );
+    return { created: true };
+  }
+
+  public async invalidateVerificationChallenges(userId: string, channel: OtpChannel, consumedAt: string): Promise<void> {
+    await this.pg.query(
+      `UPDATE verification_challenges SET consumed_at = $1
+       WHERE user_id = $2 AND channel = $3 AND consumed_at IS NULL`,
+      [consumedAt, userId, channel]
     );
   }
 
@@ -2535,18 +2563,22 @@ export class PostgresScipStore implements ScipStore {
     };
   }
 
-  public async incrementVerificationAttempt(id: string): Promise<number> {
+  public async incrementVerificationAttempt(id: string, now: string): Promise<number | null> {
     const res = await this.pg.query<{ attempts: number }>(
-      'UPDATE verification_challenges SET attempts = attempts + 1 WHERE id = $1 RETURNING attempts',
-      [id]
+      `UPDATE verification_challenges SET attempts = attempts + 1
+       WHERE id = $1 AND consumed_at IS NULL AND expires_at > $2 AND attempts < max_attempts
+       RETURNING attempts`,
+      [id, now]
     );
-    return Number(res.rows[0]?.attempts ?? 1);
+    return res.rows.length > 0 ? Number(res.rows[0].attempts) : null;
   }
 
-  public async consumeVerificationChallenge(id: string, consumedAt: string): Promise<boolean> {
+  public async consumeVerificationChallenge(id: string, consumedAt: string, now: string): Promise<boolean> {
     const res = await this.pg.query(
-      'UPDATE verification_challenges SET consumed_at = $1 WHERE id = $2 AND consumed_at IS NULL RETURNING id',
-      [consumedAt, id]
+      `UPDATE verification_challenges SET consumed_at = $1
+       WHERE id = $2 AND consumed_at IS NULL AND expires_at > $3 AND attempts < max_attempts
+       RETURNING id`,
+      [consumedAt, id, now]
     );
     return res.rows.length > 0;
   }

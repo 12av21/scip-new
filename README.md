@@ -128,6 +128,14 @@ The Vite Cloudflare plugin runs during `npm run dev` and `npm run preview`, so t
 
 The default Cloudflare `workers.dev` subdomain is account-specific. A custom domain can be attached after deployment in the Cloudflare dashboard.
 
+## Contact OTP verification
+
+Firebase Authentication is also available for citizen sign-in. Set the public `VITE_FIREBASE_*` variables in the Cloudflare build environment and set `FIREBASE_PROJECT_ID` in Render. Firebase ID tokens are verified with Google's public signing keys, so a service-account private key is not needed. Enable Google, email-link, and phone providers in Firebase Authentication and allow the deployed domains. Firebase-verified Google, email-link, or phone identities are synchronized into SCIP as citizens while existing municipal roles remain unchanged.
+
+Email and SMS verification are enabled only when the backend has an independent `SCIP_OTP_HMAC_SECRET` (at least 32 bytes) and the corresponding real delivery provider configured. Do not reuse `SCIP_TOKEN_SECRET`; configure secrets in Render's environment settings, not in source control. Email supports SMTP on port 465 (implicit TLS) or 587 (STARTTLS). SMS supports Twilio or an HTTPS webhook. See `web/backend/.env.example` for variable names.
+
+Without both the HMAC secret and provider credentials, the profile reports the channel as `not_configured`, and contact records remain unverified. A provider accepting a request is the only success signal; the app never fabricates an OTP or marks a contact verified after a failed delivery. Registration returns the same generic response for new and existing email addresses to prevent account enumeration, so users sign in after submitting the registration form.
+
 ## 12. AI Engine Overview
 All Android on-device AI modules are ported to `/web/backend/src/ai/` as deterministic, inspectable services:
 - `classifier.ts` + `tfidf.ts` + `preprocessor.ts`: Hinglish/English normalization, TF-IDF cosine centroid classification, entity extraction, and urgency inference.

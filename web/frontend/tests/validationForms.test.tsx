@@ -69,7 +69,8 @@ describe('Frontend Validation, Verification & Edit Forms', () => {
     const nameInput = screen.getByLabelText(/Full Name/i);
     const emailInput = screen.getByLabelText(/Email/i);
     const phoneInput = screen.getByLabelText(/Mobile/i);
-    const passwordInput = screen.getByLabelText(/Password/i);
+    const passwordInput = screen.getByLabelText(/^Password/i);
+    const confirmPasswordInput = screen.getByLabelText(/Confirm Password/i);
 
     fireEvent.change(nameInput, { target: { value: 'A' } });
     fireEvent.blur(nameInput);
@@ -99,6 +100,10 @@ describe('Frontend Validation, Verification & Edit Forms', () => {
     fireEvent.change(emailInput, { target: { value: 'priya@example.org' } });
     fireEvent.change(phoneInput, { target: { value: '+91-9876543210' } });
     fireEvent.change(passwordInput, { target: { value: 'StrongPass#123' } });
+    fireEvent.change(confirmPasswordInput, { target: { value: 'DifferentPass#123' } });
+    fireEvent.blur(confirmPasswordInput);
+    expect(screen.getByText(/Passwords do not match/i)).toBeTruthy();
+    fireEvent.change(confirmPasswordInput, { target: { value: 'StrongPass#123' } });
 
     const submitBtn = screen.getByRole('button', { name: /Create Account/i }) as HTMLButtonElement;
     fireEvent.click(submitBtn);

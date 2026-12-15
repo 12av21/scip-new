@@ -142,17 +142,27 @@ describe('Phase 6 — Conversational AI & Intelligent Response System', () => {
       method: 'POST',
       body: { name: 'Citizen A', email: 'citizen.a@phase6.test', password: 'CitizenPassword#1', preferredLanguage: 'EN' },
     });
-    assert.equal(regA.status, 201);
-    citizenAToken = regA.data.token;
-    citizenAId = regA.data.user.id;
+    assert.equal(regA.status, 202);
+    const loginA = await apiJson('/auth/login', {
+      method: 'POST',
+      body: { email: 'citizen.a@phase6.test', password: 'CitizenPassword#1' },
+    });
+    assert.equal(loginA.status, 200);
+    citizenAToken = loginA.data.token;
+    citizenAId = loginA.data.user.id;
 
     const regB = await apiJson('/auth/register', {
       method: 'POST',
       body: { name: 'Citizen B', email: 'citizen.b@phase6.test', password: 'CitizenPassword#2', preferredLanguage: 'EN' },
     });
-    assert.equal(regB.status, 201);
-    citizenBToken = regB.data.token;
-    citizenBId = regB.data.user.id;
+    assert.equal(regB.status, 202);
+    const loginB = await apiJson('/auth/login', {
+      method: 'POST',
+      body: { email: 'citizen.b@phase6.test', password: 'CitizenPassword#2' },
+    });
+    assert.equal(loginB.status, 200);
+    citizenBToken = loginB.data.token;
+    citizenBId = loginB.data.user.id;
 
     const mkStaff = async (name: string, email: string, role: string, departmentId: string | null, password: string) => {
       const res = await apiJson('/admin/users', {
@@ -592,8 +602,13 @@ describe('Phase 6 — Conversational AI & Intelligent Response System', () => {
         method: 'POST',
         body: { name: 'Restart Citizen', email: 'restart@phase6.test', password: 'CitizenPassword#9', preferredLanguage: 'EN' },
       });
-      assert.equal(reg.status, 201);
-      const token = reg.data.token;
+      assert.equal(reg.status, 202);
+      const login = await call(first.url, '/auth/login', {
+        method: 'POST',
+        body: { email: 'restart@phase6.test', password: 'CitizenPassword#9' },
+      });
+      assert.equal(login.status, 200);
+      const token = login.data.token;
       const conv = await call(first.url, '/assistant/conversations', { method: 'POST', token, body: { title: 'Restart check' } });
       assert.equal(conv.status, 201);
       const convId = conv.data.conversation.id;

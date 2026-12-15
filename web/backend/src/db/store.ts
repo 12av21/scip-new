@@ -247,8 +247,13 @@ export interface ScipStore {
   recordAndroidSyncActivity(syncedCount: number, now: string): Promise<void>;
 
   // Verification challenges (OTP)
-  createVerificationChallenge(record: OtpChallengeRecord): Promise<void>;
+  lockUserForVerification(userId: string): Promise<void>;
+  issueVerificationChallenge(record: OtpChallengeRecord, nowMs: number): Promise<
+    | { created: true }
+    | { created: false; retryAfterSeconds: number }
+  >;
+  invalidateVerificationChallenges(userId: string, channel: OtpChannel, consumedAt: string): Promise<void>;
   getLatestVerificationChallenge(userId: string, channel: OtpChannel): Promise<OtpChallengeRecord | null>;
-  incrementVerificationAttempt(id: string): Promise<number>;
-  consumeVerificationChallenge(id: string, consumedAt: string): Promise<boolean>;
+  incrementVerificationAttempt(id: string, now: string): Promise<number | null>;
+  consumeVerificationChallenge(id: string, consumedAt: string, now: string): Promise<boolean>;
 }

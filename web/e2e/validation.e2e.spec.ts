@@ -26,7 +26,12 @@ test.describe('SCIP Input Validation, Edit Flow & Security Browser Verification'
     await page.locator('input[type="email"]').fill(citizenEmail);
     await page.locator('input[type="tel"]').fill('+91-9876543210');
     await page.locator('input[type="password"]').first().fill(citizenPass);
+    await page.locator('input[type="password"]').nth(1).fill(citizenPass);
     await page.getByRole('button', { name: /create account/i }).click();
+    await expect(page).toHaveURL(/\/login/, { timeout: 15_000 });
+    await page.locator('#login-email').fill(citizenEmail);
+    await page.locator('#login-password').fill(citizenPass);
+    await page.getByRole('button', { name: /sign in/i }).click();
     await expect(page).toHaveURL(/\/citizen\/dashboard/, { timeout: 15_000 });
 
     // Verify OTP status shows unverified / not configured honestly on Profile page
