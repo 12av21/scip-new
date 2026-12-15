@@ -53,16 +53,17 @@ export function CitizenNotificationsPage() {
 
   return (
     <div className="max-w-3xl space-y-5">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold text-[#0F2537]">Notifications</h1>
-          <p className="text-xs text-slate-500">Updates regarding your submissions and municipal assignments.</p>
+          <p className="scip-eyebrow">Updates</p>
+          <h1 className="scip-page-title mt-1.5">Notifications</h1>
+          <p className="scip-page-subtitle">Updates regarding your submissions and municipal assignments.</p>
         </div>
         {items.some((n) => !n.read) && (
           <button
             type="button"
             onClick={() => void markAllRead()}
-            className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-[#0F2537] hover:bg-slate-50"
+            className="scip-btn-secondary px-3.5 py-2 text-xs"
           >
             <CheckCheck className="w-3.5 h-3.5" />
             Mark All Read
@@ -82,16 +83,19 @@ export function CitizenNotificationsPage() {
             <div
               key={n.id}
               onClick={() => !n.read && void markRead(n.id)}
-              className={`rounded-lg border p-4 cursor-pointer transition-colors ${
-                n.read ? 'border-slate-200 bg-white' : 'border-teal-200 bg-teal-50/40'
+              className={`scip-card cursor-pointer p-4 transition hover:shadow-lift sm:p-5 ${
+                n.read ? '' : 'border-teal-brand/35 bg-teal-brand/[0.05] ring-1 ring-teal-brand/15'
               }`}
             >
-              <div className="flex items-center justify-between gap-2">
-                <div className="text-sm font-medium text-[#0F2537]">{n.title}</div>
-                <span className="text-[11px] uppercase text-slate-500">{n.priority}</span>
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center gap-2 text-sm font-bold text-navy-950">
+                  {!n.read && <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full bg-teal-brand" />}
+                  {n.title}
+                </div>
+                <span className="shrink-0 rounded-full border border-line bg-surface px-2 py-0.5 text-[11px] font-bold uppercase text-slate-brand">{n.priority}</span>
               </div>
-              <p className="text-xs text-slate-600 mt-1">{n.message}</p>
-              <div className="text-[11px] text-slate-400 mt-1.5">{new Date(n.createdAt).toLocaleString()}</div>
+              <p className="text-sm text-slate-700 mt-1.5 leading-relaxed">{n.message}</p>
+              <div className="text-[11px] text-slate-400 mt-2">{new Date(n.createdAt).toLocaleString()}</div>
             </div>
           ))}
         </div>
@@ -252,16 +256,17 @@ export function CitizenProfilePage() {
   return (
     <div className="max-w-xl space-y-5">
       <div>
-        <h1 className="text-xl font-semibold text-[#0F2537]">Account Profile</h1>
-        <p className="text-xs text-slate-500">Role: {ROLE_LABELS[user.role][lang]} • {user.email}</p>
+        <p className="scip-eyebrow">Account</p>
+        <h1 className="scip-page-title mt-1.5">Account Profile</h1>
+        <p className="scip-page-subtitle">Role: {ROLE_LABELS[user.role][lang]} • {user.email}</p>
       </div>
 
       {error && <ErrorAlert message={error} />}
       {savedMsg && <SuccessAlert message={savedMsg} />}
 
-      <form noValidate onSubmit={handleSave} className="rounded-lg border border-slate-200 bg-white p-5 space-y-4">
+      <form noValidate onSubmit={handleSave} className="scip-card space-y-4 p-6">
         <div className="space-y-1">
-          <label htmlFor="profile-name" className="block text-xs font-medium text-slate-700">Full Name</label>
+          <label htmlFor="profile-name" className="scip-label">Full Name</label>
           <input
             id="profile-name"
             type="text"
@@ -270,12 +275,12 @@ export function CitizenProfilePage() {
             value={name}
             onChange={(e) => setName(e.target.value)}
             onBlur={() => validateField('name', name)}
-            className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm"
+            className="scip-input"
           />
           <FieldError id="profile-name-error" message={fieldErrors.name} />
         </div>
         <div className="space-y-1">
-          <label htmlFor="profile-phone" className="block text-xs font-medium text-slate-700">Indian Mobile Number</label>
+          <label htmlFor="profile-phone" className="scip-label">Indian Mobile Number</label>
           <input
             id="profile-phone"
             type="tel"
@@ -285,17 +290,17 @@ export function CitizenProfilePage() {
             onChange={(e) => setPhone(e.target.value)}
             onBlur={() => validateField('phone', phone)}
             placeholder="+91 9811001122"
-            className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm"
+            className="scip-input"
           />
           <FieldError id="profile-phone-error" message={fieldErrors.phone} />
         </div>
         <div className="space-y-1">
-          <label htmlFor="profile-lang" className="block text-xs font-medium text-slate-700">Preferred Language</label>
+          <label htmlFor="profile-lang" className="scip-label">Preferred Language</label>
           <select
             id="profile-lang"
             value={preferredLanguage}
             onChange={(e) => setPreferredLanguage(e.target.value as 'EN' | 'HI')}
-            className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm bg-white"
+            className="scip-input bg-white"
           >
             <option value="EN">English (EN)</option>
             <option value="HI">हिन्दी (HI)</option>
@@ -304,7 +309,7 @@ export function CitizenProfilePage() {
         <button
           type="submit"
           disabled={saving}
-          className="rounded-md bg-[#0F2537] px-4 py-2 text-xs font-medium text-white hover:bg-[#193A56] disabled:opacity-50"
+          className="scip-btn-primary disabled:opacity-50"
         >
           {saving ? 'Saving…' : 'Save Changes'}
         </button>
@@ -314,7 +319,7 @@ export function CitizenProfilePage() {
       <section className="rounded-lg border border-slate-200 bg-white p-5 space-y-4">
         <div className="flex items-center justify-between">
           <div>
-            <h2 className="text-sm font-semibold text-[#0F2537]">Contact Identity Verification</h2>
+            <h2 className="text-sm font-semibold text-navy-950">Contact Identity Verification</h2>
             <p className="text-xs text-slate-500">Verified only after genuine server-side OTP delivery confirmation.</p>
           </div>
         </div>
@@ -326,7 +331,7 @@ export function CitizenProfilePage() {
           {/* Email verification row */}
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-slate-200 p-3">
             <div className="space-y-0.5">
-              <div className="font-medium text-[#0F2537] flex items-center gap-1.5">
+              <div className="font-medium text-navy-950 flex items-center gap-1.5">
                 {user.emailVerified ? (
                   <ShieldCheck className="w-4 h-4 text-emerald-700" />
                 ) : (
@@ -344,7 +349,7 @@ export function CitizenProfilePage() {
                 type="button"
                 disabled={otpBusy || !verStatus?.providers.email.configured || cooldownSeconds('email') > 0}
                 onClick={() => void handleSendOtp('email')}
-                className="rounded-md border border-slate-300 px-3 py-1.5 text-xs font-medium text-[#0F2537] hover:bg-slate-50 disabled:opacity-50"
+                className="rounded-md border border-slate-300 px-3 py-1.5 text-xs font-medium text-navy-950 hover:bg-slate-50 disabled:opacity-50"
               >
                 {!verStatus?.providers.email.configured
                   ? 'Provider Not Configured'
@@ -360,7 +365,7 @@ export function CitizenProfilePage() {
           {/* SMS verification row */}
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-slate-200 p-3">
             <div className="space-y-0.5">
-              <div className="font-medium text-[#0F2537] flex items-center gap-1.5">
+              <div className="font-medium text-navy-950 flex items-center gap-1.5">
                 {user.phoneVerified ? (
                   <ShieldCheck className="w-4 h-4 text-emerald-700" />
                 ) : (
@@ -378,7 +383,7 @@ export function CitizenProfilePage() {
                 type="button"
                 disabled={otpBusy || !user.phone || !verStatus?.providers.sms.configured || cooldownSeconds('sms') > 0}
                 onClick={() => void handleSendOtp('sms')}
-                className="rounded-md border border-slate-300 px-3 py-1.5 text-xs font-medium text-[#0F2537] hover:bg-slate-50 disabled:opacity-50"
+                className="rounded-md border border-slate-300 px-3 py-1.5 text-xs font-medium text-navy-950 hover:bg-slate-50 disabled:opacity-50"
               >
                 {!user.phone
                   ? 'Add Mobile First'
@@ -408,7 +413,7 @@ export function CitizenProfilePage() {
             <button
               type="submit"
               disabled={otpBusy}
-              className="rounded-md bg-[#0F766E] px-4 py-2 text-xs font-medium text-white hover:bg-[#0D655E] disabled:opacity-50"
+              className="rounded-md bg-gradient-to-b from-teal-brand to-teal-brand-dark px-4 py-2 text-xs font-medium text-white hover:brightness-105 disabled:opacity-50"
             >
               {otpBusy ? 'Verifying…' : 'Verify Code'}
             </button>

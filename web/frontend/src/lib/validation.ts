@@ -9,6 +9,7 @@ import {
 } from '../types';
 
 export const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+export const PERSON_NAME_REGEX = /^\p{L}[\p{L}\p{M}]*(?:(?:\s+|['’.-]\s*)\p{L}[\p{L}\p{M}]*)*$/u;
 export const INDIAN_MOBILE_REGEX = /^(?:\+91[- ]?)?[6-9]\d{9}$/;
 export const INDIAN_PIN_REGEX = /^[1-9]\d{5}$/;
 export const TRACKING_ID_REGEX = /^[A-Z0-9_-]{3,60}$/i;
@@ -65,6 +66,17 @@ export function validateRequiredText(value: string, label: string, min: number, 
   if (!trimmed) return `${label} is required.`;
   if (trimmed.length < min) return `${label} must be at least ${min} characters.`;
   if (trimmed.length > max) return `${label} cannot exceed ${max} characters.`;
+  return null;
+}
+
+export function validatePersonName(value: string, label = 'Full name', min = 2, max = 100): string | null {
+  const trimmed = value.trim();
+  if (!trimmed) return `${label} is required.`;
+  if (trimmed.length < min) return `${label} must be at least ${min} characters.`;
+  if (trimmed.length > max) return `${label} cannot exceed ${max} characters.`;
+  if (!PERSON_NAME_REGEX.test(trimmed)) {
+    return 'Use letters, spaces, hyphens, apostrophes, or periods for the name.';
+  }
   return null;
 }
 

@@ -2,7 +2,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
-const { mockUser, mockRefreshUser, mockLogin, mockRegister } = vi.hoisted(() => ({
+const { mockUser, mockRefreshUser, mockLogin, mockLoginWithFirebase, mockRegister, mockSignInWithGoogle } = vi.hoisted(() => ({
   mockUser: {
     id: 'USR-CIT-01',
     name: 'Priya Sharma',
@@ -15,7 +15,9 @@ const { mockUser, mockRefreshUser, mockLogin, mockRegister } = vi.hoisted(() => 
   },
   mockRefreshUser: vi.fn(),
   mockLogin: vi.fn(),
+  mockLoginWithFirebase: vi.fn(),
   mockRegister: vi.fn(),
+  mockSignInWithGoogle: vi.fn(),
 }));
 
 vi.mock('../src/context/AuthContext', () => ({
@@ -24,8 +26,18 @@ vi.mock('../src/context/AuthContext', () => ({
     allowCitizenRegistration: true,
     refreshUser: mockRefreshUser,
     login: mockLogin,
+    loginWithFirebase: mockLoginWithFirebase,
     register: mockRegister,
   }),
+}));
+
+vi.mock('../src/lib/firebaseAuth', () => ({
+  completeEmailOtpIfPresent: vi.fn(),
+  completePhoneOtp: vi.fn(),
+  firebaseAuthEnabled: true,
+  sendEmailOtp: vi.fn(),
+  sendPhoneOtp: vi.fn(),
+  signInWithGoogle: mockSignInWithGoogle,
 }));
 
 vi.mock('../src/lib/api', async (importOriginal) => {
@@ -59,6 +71,23 @@ afterEach(() => {
 });
 
 describe('Frontend Validation, Verification & Edit Forms', () => {
+  it('prevents registration when the full name is numeric, even on direct submit', () => {
+    render(
+      <MemoryRouter>
+        <RegisterPage />
+      </MemoryRouter>
+    );
+
+    fireEvent.change(screen.getByLabelText(/Full Name/i), { target: { value: '1234567890' } });
+    fireEvent.change(screen.getByLabelText(/Email/i), { target: { value: 'citizen@example.org' } });
+    fireEvent.change(screen.getByLabelText(/^Password/i), { target: { value: 'StrongPass#123' } });
+    fireEvent.change(screen.getByLabelText(/Confirm Password/i), { target: { value: 'StrongPass#123' } });
+    fireEvent.click(screen.getByRole('button', { name: /Create Account/i }));
+
+    expect(screen.getByText(/Use letters, spaces, hyphens/i)).toBeTruthy();
+    expect(mockRegister).not.toHaveBeenCalled();
+  });
+
   it('validates registration fields on blur and submit (invalid email, Indian mobile, password) and locks double-submit', async () => {
     render(
       <MemoryRouter>
@@ -75,6 +104,14 @@ describe('Frontend Validation, Verification & Edit Forms', () => {
     fireEvent.change(nameInput, { target: { value: 'A' } });
     fireEvent.blur(nameInput);
     expect(screen.getByText(/at least 2 characters/i)).toBeTruthy();
+
+    fireEvent.change(nameInput, { target: { value: '1234567890' } });
+    fireEvent.blur(nameInput);
+    expect(screen.getByText(/Use letters, spaces, hyphens/i)).toBeTruthy();
+
+    fireEvent.change(nameInput, { target: { value: 'O’Connor Sharma' } });
+    fireEvent.blur(nameInput);
+    expect(screen.queryByText(/Use letters, spaces, hyphens/i)).toBeNull();
 
     fireEvent.change(emailInput, { target: { value: 'bad-email' } });
     fireEvent.blur(emailInput);
@@ -113,6 +150,26 @@ describe('Frontend Validation, Verification & Edit Forms', () => {
       expect(submitBtn.disabled).toBe(true);
     });
     resolveReg();
+  });
+
+  it('offers Google sign-up and exchanges the Firebase token for a SCIP session', async () => {
+    mockSignInWithGoogle.mockResolvedValue({
+      user: { getIdToken: vi.fn().mockResolvedValue('firebase-id-token') },
+    });
+    mockLoginWithFirebase.mockResolvedValue({ ...mockUser, role: 'citizen' });
+
+    render(
+      <MemoryRouter>
+        <RegisterPage />
+      </MemoryRouter>
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Sign up with Google/i }));
+
+    await waitFor(() => {
+      expect(mockSignInWithGoogle).toHaveBeenCalledTimes(1);
+      expect(mockLoginWithFirebase).toHaveBeenCalledWith('firebase-id-token');
+    });
   });
 
   it('rejects oversized or non-image files client-side and validates Null Island coordinates in NewReportWizardPage', async () => {

@@ -1,13 +1,279 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
 @import "tailwindcss";
 
+@theme {
+  --font-sans: "Inter", ui-sans-system, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+
+  --color-navy-950: #102a43;
+  --color-navy-900: #0f2537;
+  --color-navy-800: #193a56;
+  --color-navy-700: #243b53;
+  --color-slate-brand: #486581;
+  --color-teal-brand: #0f9d91;
+  --color-teal-brand-dark: #0f766e;
+  --color-surface: #f5f7fa;
+  --color-line: #e5eaf0;
+
+  --shadow-card: 0 1px 2px rgba(16, 42, 67, 0.05), 0 8px 24px -12px rgba(16, 42, 67, 0.12);
+  --shadow-lift: 0 2px 4px rgba(16, 42, 67, 0.06), 0 16px 32px -16px rgba(16, 42, 67, 0.18);
+  --shadow-header: 0 1px 0 rgba(16, 42, 67, 0.04), 0 8px 24px -16px rgba(16, 42, 67, 0.18);
+}
+
 @layer base {
+  html {
+    scroll-behavior: smooth;
+    overflow-x: clip;
+  }
+
   body {
-    font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    background-color: #fafbfd;
-    color: #0f2537;
+    font-family: var(--font-sans);
+    background-color: #f5f7fa;
+    color: #102a43;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+    font-feature-settings: "cv11", "ss01";
+    overflow-x: clip;
+  }
+
+  ::selection {
+    background: rgba(15, 157, 145, 0.22);
+    color: #102a43;
+  }
+
+  h1, h2, h3 {
+    letter-spacing: -0.01em;
+    text-wrap: balance;
+  }
+
+  p, li {
+    text-wrap: pretty;
+  }
+
+  /* Visible, consistent keyboard focus everywhere (does not alter handlers) */
+  a:focus-visible,
+  button:focus-visible,
+  [tabindex]:focus-visible,
+  summary:focus-visible {
+    outline: 2px solid #0f9d91;
+    outline-offset: 2px;
+    border-radius: 6px;
+  }
+
+  /* Premium form controls for bare / lightly-styled fields.
+     Explicit Tailwind utilities in markup still win over these base rules. */
+  input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="range"]),
+  select,
+  textarea {
+    transition: border-color 160ms ease, box-shadow 160ms ease, background-color 160ms ease;
+  }
+
+  input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="range"])::placeholder,
+  textarea::placeholder {
+    color: #94a3b8;
+  }
+
+  input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="range"]):focus,
+  select:focus,
+  textarea:focus {
+    outline: none;
+    border-color: #0f9d91;
+    box-shadow: 0 0 0 3px rgba(15, 157, 145, 0.16);
+  }
+
+  input[aria-invalid="true"],
+  select[aria-invalid="true"],
+  textarea[aria-invalid="true"] {
+    border-color: #f87171;
+  }
+
+  input[aria-invalid="true"]:focus,
+  select[aria-invalid="true"]:focus,
+  textarea[aria-invalid="true"]:focus {
+    border-color: #ef4444;
+    box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.16);
+  }
+
+  button {
+    transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease,
+      box-shadow 160ms ease, transform 120ms ease, opacity 160ms ease;
+  }
+
+  button:not(:disabled):active {
+    transform: translateY(1px);
+  }
+
+  /* Refined data tables site-wide */
+  thead th {
+    font-size: 0.6875rem;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: #486581;
+    background-color: #f8fafc;
+  }
+
+  tbody tr {
+    transition: background-color 140ms ease;
+  }
+
+  tbody tr:hover {
+    background-color: rgba(245, 247, 250, 0.85);
+  }
+
+  td, th {
+    overflow-wrap: anywhere;
+  }
+
+  pre {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  img, canvas, svg, video {
+    max-width: 100%;
+  }
+
+  canvas {
+    height: auto;
+  }
+
+  /* Subtle, thin scrollbars */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: #c3cedb transparent;
+  }
+  *::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  *::-webkit-scrollbar-thumb {
+    background: #c3cedb;
+    border-radius: 999px;
+  }
+  *::-webkit-scrollbar-thumb:hover {
+    background: #9fb0c3;
+  }
+  *::-webkit-scrollbar-track {
+    background: transparent;
   }
 }
 
-.tabular-nums {
-  font-variant-numeric: tabular-nums;
+@keyframes scip-rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@layer components {
+  /* ---- Design-system surfaces used by polished screens ---- */
+  .scip-card {
+    @apply rounded-2xl border border-line bg-white shadow-card;
+  }
+
+  .scip-card-hover {
+    @apply rounded-2xl border border-line bg-white shadow-card transition duration-200 hover:-translate-y-0.5 hover:shadow-lift;
+  }
+
+  .scip-input {
+    @apply w-full rounded-xl border border-line bg-white px-3.5 py-2.5 text-sm text-navy-950
+      placeholder:text-slate-400 focus:outline-none;
+  }
+
+  .scip-label {
+    @apply mb-1.5 block text-xs font-semibold text-navy-950;
+  }
+
+  .scip-btn-primary {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-b from-navy-800 to-navy-950
+      px-4 py-2.5 text-sm font-semibold text-white shadow-card transition hover:from-navy-700 hover:to-navy-900
+      active:translate-y-px disabled:cursor-not-allowed disabled:opacity-50 disabled:shadow-none;
+  }
+
+  .scip-btn-teal {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-b from-teal-brand to-teal-brand-dark
+      px-4 py-2.5 text-sm font-semibold text-white shadow-card transition hover:brightness-105
+      active:translate-y-px disabled:cursor-not-allowed disabled:opacity-50 disabled:shadow-none;
+  }
+
+  .scip-btn-secondary {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl border border-line bg-white px-4 py-2.5
+      text-sm font-semibold text-navy-950 shadow-card transition hover:border-slate-300 hover:bg-slate-50
+      active:translate-y-px disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  .scip-eyebrow {
+    @apply text-[11px] font-bold uppercase tracking-[0.14em] text-teal-brand-dark;
+  }
+
+  .scip-page-title {
+    @apply text-[1.375rem] font-bold tracking-tight text-navy-950 sm:text-2xl;
+  }
+
+  .scip-page-subtitle {
+    @apply mt-1 text-sm leading-relaxed text-slate-brand;
+  }
+
+  /* ---- Global elevation of the app's existing card pattern ----
+     Markup, handlers and layout are untouched: white bordered padded
+     panels simply gain the premium radius, hairline and soft shadow
+     everywhere (dashboards, queues, admin, analytics, assistant). */
+  .rounded-lg.border.bg-white.p-4,
+  .rounded-lg.border.bg-white.p-5,
+  .rounded-lg.border.bg-white.p-6,
+  .rounded-xl.border.bg-white.p-4,
+  .rounded-xl.border.bg-white.p-5,
+  .rounded-xl.border.bg-white.p-6,
+  .rounded-lg.border.bg-white.divide-y,
+  .rounded-xl.border.bg-white.divide-y {
+    border-color: #e5eaf0;
+    border-radius: 1rem;
+    box-shadow: 0 1px 2px rgba(16, 42, 67, 0.05), 0 8px 24px -12px rgba(16, 42, 67, 0.12);
+  }
+
+  /* Interactive cards (links/buttons rendered as cards) lift gently on hover */
+  a.rounded-lg.border.bg-white:hover,
+  a.rounded-xl.border.bg-white:hover,
+  button.rounded-lg.border.bg-white:hover,
+  button.rounded-xl.border.bg-white:hover {
+    border-color: #cbd8e6;
+    box-shadow: 0 2px 4px rgba(16, 42, 67, 0.06), 0 16px 32px -16px rgba(16, 42, 67, 0.18);
+  }
+
+  /* Route content entrance — subtle, once per navigation */
+  main > div {
+    animation: scip-rise 320ms ease both;
+  }
+
+  /* Dialog / popover appearance */
+  [role="dialog"] {
+    animation: scip-rise 200ms ease both;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+
+  main > div,
+  [role="dialog"] {
+    animation: none;
+  }
 }

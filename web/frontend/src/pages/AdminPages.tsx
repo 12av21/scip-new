@@ -126,7 +126,7 @@ export function AdminUsersPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-xl font-semibold text-[#0F2537]">Users & RBAC Governance</h1>
+        <h1 className="scip-page-title">Users & RBAC Governance</h1>
         <p className="text-xs text-slate-500 mt-0.5">
           Provision operator accounts, assign municipal departments, and manage account status.
         </p>
@@ -139,9 +139,9 @@ export function AdminUsersPage() {
         </div>
       )}
 
-      <form noValidate onSubmit={createOperator} className="rounded-lg border border-slate-200 bg-white p-5 space-y-3">
-        <div className="flex items-center gap-2 text-sm font-semibold text-[#0F2537]">
-          <Users className="w-4 h-4 text-[#0F766E]" />
+      <form noValidate onSubmit={createOperator} className="rounded-lg border border-line bg-white p-5 space-y-3">
+        <div className="flex items-center gap-2 text-sm font-semibold text-navy-950">
+          <Users className="w-4 h-4 text-teal-brand-dark" />
           Create Citizen or Operator Account
         </div>
         <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
@@ -224,7 +224,7 @@ export function AdminUsersPage() {
         <button
           type="submit"
           disabled={creating}
-          className="rounded-lg bg-[#0F2537] px-4 py-2 text-xs font-medium text-white hover:bg-[#193A56] disabled:opacity-50"
+          className="rounded-lg bg-gradient-to-b from-navy-800 to-navy-950 px-4 py-2 text-xs font-medium text-white hover:from-navy-700 hover:to-navy-900 disabled:opacity-50"
         >
           {creating ? 'Provisioning…' : 'Provision Account'}
         </button>
@@ -233,9 +233,9 @@ export function AdminUsersPage() {
       {loading ? (
         <div className="py-8 text-sm text-slate-500">Loading user directory…</div>
       ) : (
-        <div className="rounded-lg border border-slate-200 bg-white overflow-x-auto">
+        <div className="rounded-lg border border-line bg-white overflow-x-auto">
           <table className="w-full text-left text-xs">
-            <thead className="bg-slate-50 border-b border-slate-200 text-slate-500">
+            <thead className="bg-slate-50 border-b border-line text-slate-500">
               <tr>
                 <th className="px-4 py-2.5 font-medium">Name</th>
                 <th className="px-4 py-2.5 font-medium">Email</th>
@@ -248,7 +248,7 @@ export function AdminUsersPage() {
             <tbody className="divide-y divide-slate-200">
               {users.map((u) => (
                 <tr key={u.id}>
-                  <td className="px-4 py-2.5 font-medium text-[#0F2537]">{u.name}</td>
+                  <td className="px-4 py-2.5 font-medium text-navy-950">{u.name}</td>
                   <td className="px-4 py-2.5 text-slate-600">{u.email}</td>
                   <td className="px-4 py-2.5 font-mono">{u.role}</td>
                   <td className="px-4 py-2.5 text-slate-600">{u.departmentName ?? '—'}</td>
@@ -366,16 +366,16 @@ export function AdminDepartmentsPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-xl font-semibold text-[#0F2537]">Municipal Departments</h1>
+        <h1 className="scip-page-title">Municipal Departments</h1>
         <p className="text-xs text-slate-500 mt-0.5">Configure municipal units and category routing ownership.</p>
       </div>
 
       {error && <ErrorAlert message={error} />}
       {notice && <SuccessAlert message={notice} />}
 
-      <form noValidate onSubmit={handleSave} className="rounded-lg border border-slate-200 bg-white p-5 space-y-3">
-        <div className="flex items-center gap-2 text-sm font-semibold text-[#0F2537]">
-          <Building2 className="w-4 h-4 text-[#0F766E]" />
+      <form noValidate onSubmit={handleSave} className="rounded-lg border border-line bg-white p-5 space-y-3">
+        <div className="flex items-center gap-2 text-sm font-semibold text-navy-950">
+          <Building2 className="w-4 h-4 text-teal-brand-dark" />
           Add or Update Department
         </div>
         <div className="grid sm:grid-cols-3 gap-3">
@@ -463,7 +463,7 @@ export function AdminDepartmentsPage() {
         <button
           type="submit"
           disabled={deptSaving}
-          className="rounded-lg bg-[#0F2537] px-4 py-2 text-xs font-medium text-white disabled:opacity-50"
+          className="rounded-lg bg-gradient-to-b from-navy-800 to-navy-950 px-4 py-2 text-xs font-medium text-white disabled:opacity-50"
         >
           {deptSaving ? 'Saving…' : 'Save Department'}
         </button>
@@ -471,12 +471,12 @@ export function AdminDepartmentsPage() {
 
       <div className="grid sm:grid-cols-2 gap-4">
         {departments.map((d) => (
-          <div key={d.id} className="rounded-lg border border-slate-200 bg-white p-4 space-y-1.5">
+          <div key={d.id} className="rounded-lg border border-line bg-white p-4 space-y-1.5">
             <div className="flex justify-between items-center">
-              <span className="font-mono text-xs font-semibold text-[#0F766E]">{d.code}</span>
+              <span className="font-mono text-xs font-semibold text-teal-brand-dark">{d.code}</span>
               <span className="text-[11px] text-slate-500">{d.phone}</span>
             </div>
-            <h2 className="text-sm font-semibold text-[#0F2537]">{d.name}</h2>
+            <h2 className="text-sm font-semibold text-navy-950">{d.name}</h2>
             <p className="text-xs text-slate-600">{d.description}</p>
             <div className="text-[11px] text-slate-500">
               Head: {d.headName} • {d.email}
@@ -501,9 +501,9 @@ export function AdminGeographyPage() {
   return (
     <div className="space-y-5">
       <div className="flex items-center gap-2">
-        <Compass className="w-5 h-5 text-[#0F766E]" />
+        <Compass className="w-5 h-5 text-teal-brand-dark" />
         <div>
-          <h1 className="text-xl font-semibold text-[#0F2537]">India Administrative Geography</h1>
+          <h1 className="scip-page-title">India Administrative Geography</h1>
           <p className="text-xs text-slate-500">
             Canonical States/UTs, Districts, Sub-Districts, Blocks, and PIN-mapped Localities matching Android Room seed data.
           </p>
@@ -514,24 +514,24 @@ export function AdminGeographyPage() {
 
       {geo && (
         <div className="grid sm:grid-cols-2 gap-4">
-          <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-2">
-            <h2 className="text-sm font-semibold text-[#0F2537]">States & Union Territories ({geo.states.length})</h2>
+          <div className="rounded-lg border border-line bg-white p-4 space-y-2">
+            <h2 className="text-sm font-semibold text-navy-950">States & Union Territories ({geo.states.length})</h2>
             <div className="max-h-72 overflow-y-auto divide-y divide-slate-100 text-xs">
               {geo.states.map((s) => (
                 <div key={s.id} className="py-1.5 flex justify-between">
-                  <span className="text-[#0F2537] font-medium">{s.name}</span>
+                  <span className="text-navy-950 font-medium">{s.name}</span>
                   <span className="font-mono text-slate-500">{s.code} ({s.type})</span>
                 </div>
               ))}
             </div>
           </div>
 
-          <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-2">
-            <h2 className="text-sm font-semibold text-[#0F2537]">PIN-Mapped Localities ({geo.localities.length})</h2>
+          <div className="rounded-lg border border-line bg-white p-4 space-y-2">
+            <h2 className="text-sm font-semibold text-navy-950">PIN-Mapped Localities ({geo.localities.length})</h2>
             <div className="max-h-72 overflow-y-auto divide-y divide-slate-100 text-xs">
               {geo.localities.map((l) => (
                 <div key={l.id} className="py-1.5 flex justify-between">
-                  <span className="text-[#0F2537] font-medium">{l.name}</span>
+                  <span className="text-navy-950 font-medium">{l.name}</span>
                   <span className="font-mono text-slate-500">PIN {l.pinCode ?? 'N/A'}</span>
                 </div>
               ))}
@@ -577,9 +577,9 @@ export function AdminDataSourcesPage() {
   return (
     <div className="space-y-5">
       <div className="flex items-center gap-2">
-        <Database className="w-5 h-5 text-[#0F766E]" />
+        <Database className="w-5 h-5 text-teal-brand-dark" />
         <div>
-          <h1 className="text-xl font-semibold text-[#0F2537]">Data Ingestion & Sync Sources</h1>
+          <h1 className="scip-page-title">Data Ingestion & Sync Sources</h1>
           <p className="text-xs text-slate-500">Monitor and pause/resume registered ingestion channels.</p>
         </div>
       </div>
@@ -588,9 +588,9 @@ export function AdminDataSourcesPage() {
 
       <div className="space-y-2.5">
         {sources.map((s) => (
-          <div key={s.id} className="rounded-lg border border-slate-200 bg-white p-4 flex flex-wrap items-center justify-between gap-3">
+          <div key={s.id} className="rounded-lg border border-line bg-white p-4 flex flex-wrap items-center justify-between gap-3">
             <div>
-              <div className="text-sm font-semibold text-[#0F2537]">{s.name}</div>
+              <div className="text-sm font-semibold text-navy-950">{s.name}</div>
               <div className="text-xs text-slate-500">
                 {s.sourceType} • Last sync {new Date(s.lastSyncAt).toLocaleString()} • {s.recordsCount} records
               </div>
@@ -636,9 +636,9 @@ export function AdminAuditLogsPage() {
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
-          <History className="w-5 h-5 text-[#0F766E]" />
+          <History className="w-5 h-5 text-teal-brand-dark" />
           <div>
-            <h1 className="text-xl font-semibold text-[#0F2537]">Security & Governance Audit Trail</h1>
+            <h1 className="scip-page-title">Security & Governance Audit Trail</h1>
             <p className="text-xs text-slate-500">Immutable log of authentication, RBAC denials, human reviews, and sync batches.</p>
           </div>
         </div>
@@ -656,11 +656,11 @@ export function AdminAuditLogsPage() {
       {filtered.length === 0 ? (
         <EmptyState title="No audit entries match" description="Try clearing the search filter." />
       ) : (
-        <div className="rounded-lg border border-slate-200 bg-white divide-y divide-slate-200">
+        <div className="rounded-lg border border-line bg-white divide-y divide-slate-200">
           {filtered.map((l) => (
             <div key={l.id} className="p-3.5 text-xs space-y-1">
               <div className="flex flex-wrap justify-between gap-2">
-                <span className="font-mono font-semibold text-[#0F2537]">{l.action}</span>
+                <span className="font-mono font-semibold text-navy-950">{l.action}</span>
                 <span className="text-slate-400">{new Date(l.timestamp).toLocaleString()}</span>
               </div>
               <div className="text-slate-700">{l.details}</div>
@@ -726,9 +726,9 @@ export function AdminSettingsPage() {
   return (
     <div className="space-y-5 max-w-2xl">
       <div className="flex items-center gap-2">
-        <Settings className="w-5 h-5 text-[#0F766E]" />
+        <Settings className="w-5 h-5 text-teal-brand-dark" />
         <div>
-          <h1 className="text-xl font-semibold text-[#0F2537]">Platform & Clustering Governance</h1>
+          <h1 className="scip-page-title">Platform & Clustering Governance</h1>
           <p className="text-xs text-slate-500">Adjust DBSCAN thresholds, citizen registration policy, and AI disclosure text.</p>
         </div>
       </div>
@@ -737,7 +737,7 @@ export function AdminSettingsPage() {
       {saved && <SuccessAlert message="Governance settings saved." />}
 
       {settings && (
-        <form noValidate onSubmit={handleSave} className="rounded-lg border border-slate-200 bg-white p-5 space-y-4">
+        <form noValidate onSubmit={handleSave} className="rounded-lg border border-line bg-white p-5 space-y-4">
           <div>
             <label htmlFor="settings-platform-name" className="block text-xs font-medium text-slate-700 mb-1">Platform Display Name</label>
             <input
@@ -799,7 +799,7 @@ export function AdminSettingsPage() {
           <button
             type="submit"
             disabled={saving}
-            className="rounded-lg bg-[#0F2537] px-4 py-2 text-xs font-medium text-white disabled:opacity-50"
+            className="rounded-lg bg-gradient-to-b from-navy-800 to-navy-950 px-4 py-2 text-xs font-medium text-white disabled:opacity-50"
           >
             {saving ? 'Saving…' : 'Save Configuration'}
           </button>

@@ -71,6 +71,12 @@ export function createAuthRoutes(
       let userRow = await db.getUserByEmail(lookupEmail);
 
       if (!userRow) {
+        const settings = await db.getSystemSettings();
+        if (!settings.allowCitizenRegistration) {
+          res.status(403).json({ error: 'Citizen self-registration is currently disabled by system settings.' });
+          return;
+        }
+
         const now = new Date().toISOString();
         const newUser: User = {
           id: `USR-CIT-${crypto.randomInt(1000, 9999)}`,

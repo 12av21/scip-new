@@ -81,36 +81,40 @@ export function OfficerReportsQueuePage() {
 
   return (
     <div className="space-y-5">
-      <h1 className="text-xl font-semibold text-[#0F2537]">Officer Report Queue</h1>
-      <div className="flex flex-wrap gap-2">
+      <div>
+        <p className="scip-eyebrow">Field operations</p>
+        <h1 className="scip-page-title mt-1.5">Officer Report Queue</h1>
+        <p className="scip-page-subtitle">Prioritized citizen reports awaiting human operational decisions.</p>
+      </div>
+      <div className="scip-card flex flex-wrap items-center gap-2 p-3 sm:p-4">
         <input
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           placeholder="Search"
           aria-label="Search officer reports"
           maxLength={120}
-          className="rounded border px-2 py-1 text-sm"
+          className="scip-input min-w-[10rem] flex-1 sm:flex-none sm:w-56"
         />
-        <select value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Filter by status" className="rounded border px-2 py-1 text-sm">
+        <select value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Filter by status" className="scip-input w-auto text-sm">
           <option value="">All statuses</option>
           <option value="submitted">Submitted</option>
           <option value="triaged">Triaged</option>
           <option value="in_progress">In Progress</option>
           <option value="resolved">Resolved</option>
         </select>
-        <select value={priority} onChange={(e) => setPriority(e.target.value)} aria-label="Filter by priority" className="rounded border px-2 py-1 text-sm">
+        <select value={priority} onChange={(e) => setPriority(e.target.value)} aria-label="Filter by priority" className="scip-input w-auto text-sm">
           <option value="">All priorities</option>
           <option value="P0">P0</option>
           <option value="P1">P1</option>
           <option value="P2">P2</option>
           <option value="P3">P3</option>
         </select>
-        <select value={assessmentFilter} onChange={(e) => setAssessmentFilter(e.target.value)} aria-label="Filter by assessment status" className="rounded border px-2 py-1 text-sm">
+        <select value={assessmentFilter} onChange={(e) => setAssessmentFilter(e.target.value)} aria-label="Filter by assessment status" className="scip-input w-auto text-sm">
           <option value="">All assessments</option>
           <option value="assessed">Assessed</option>
           <option value="pending">Pending</option>
         </select>
-        <button type="button" onClick={() => void load(1)} className="rounded bg-[#0F2537] px-3 py-1 text-sm text-white">Apply</button>
+        <button type="button" onClick={() => void load(1)} className="scip-btn-primary px-4 py-2.5 text-sm">Apply</button>
       </div>
       {error && <ErrorAlert message={error} onRetry={() => void load(pagination.page)} />}
       {loading ? (
@@ -122,39 +126,42 @@ export function OfficerReportsQueuePage() {
           {items.map((r) => (
             <div
               key={r.reportId}
-              className={`rounded border p-3 cursor-pointer ${
-                selectedReport?.reportId === r.reportId ? 'bg-slate-50 border-l-2 border-l-[#0F766E]' : ''
+              className={`scip-card-hover cursor-pointer border-l-[3px] p-4 sm:p-5 ${
+                selectedReport?.reportId === r.reportId ? 'border-l-teal-brand bg-teal-brand/[0.05]' : 'border-l-transparent'
               }`}
               onClick={() => void setSelectedReport(r)}
             >
-              <div className="font-mono text-xs">{r.reportId}</div>
-              <div className="font-medium">{r.title}</div>
-              <div className="text-xs">{r.category} • {r.location}</div>
-              <div className="text-xs">{r.status} • {new Date(r.submittedAt).toLocaleString()}</div>
-              <div className="text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-mono text-xs font-semibold text-slate-brand">{r.reportId}</span>
+                <span className="rounded-full border border-line bg-surface px-2 py-0.5 text-[11px] font-bold capitalize text-slate-brand">{r.status}</span>
+              </div>
+              <div className="mt-1.5 text-[15px] font-bold text-navy-950">{r.title}</div>
+              <div className="text-xs text-slate-brand mt-0.5">{r.category} • {r.location}</div>
+              <div className="text-xs text-slate-400 mt-1">{new Date(r.submittedAt).toLocaleString()}</div>
+              <div className="text-xs font-medium text-navy-950 mt-2">
                 {r.assessmentStatus === 'pending'
                   ? 'Pending assessment'
                   : `${r.priority} (AI recommendation) • Severity: ${r.severity} • Urgency: ${r.urgency} • Confidence: ${r.confidence}`}
               </div>
-              {r.assessmentExplanation && <div className="text-xs text-slate-500">{r.assessmentExplanation}</div>}
+              {r.assessmentExplanation && <div className="text-xs text-slate-brand mt-1 leading-relaxed">{r.assessmentExplanation}</div>}
             </div>
           ))}
         </div>
       )}
-      <div className="text-xs">
-        Page {pagination.page} of {pagination.totalPages} ({pagination.total} total)
-        {pagination.page > 1 && <button onClick={() => void load(pagination.page - 1)}>Prev</button>}
-        {pagination.page < pagination.totalPages && <button onClick={() => void load(pagination.page + 1)}>Next</button>}
+      <div className="flex flex-wrap items-center gap-3 text-xs font-medium text-slate-brand">
+        <span>Page {pagination.page} of {pagination.totalPages} ({pagination.total} total)</span>
+        {pagination.page > 1 && <button type="button" onClick={() => void load(pagination.page - 1)} className="scip-btn-secondary px-3 py-1.5 text-xs">Prev</button>}
+        {pagination.page < pagination.totalPages && <button type="button" onClick={() => void load(pagination.page + 1)} className="scip-btn-secondary px-3 py-1.5 text-xs">Next</button>}
       </div>
       {selectedReport && (
-        <div className="mt-6 rounded border p-4 bg-white">
-          <h3 className="text-base font-semibold text-[#0F2537] mb-2">Decision Review: {selectedReport.reportId}</h3>
+        <div className="scip-card mt-6 p-5 sm:p-6">
+          <h3 className="mb-3 text-base font-bold text-navy-950">Decision Review: {selectedReport.reportId}</h3>
           <HumanDecisionPanel
             reportId={selectedReport.reportId}
             aiPriority={selectedReport.priority ?? null}
             canDecide={Boolean(user)}
           />
-          <button className="mt-3" onClick={() => void setSelectedReport(null)}>
+          <button type="button" className="scip-btn-secondary mt-4 px-3.5 py-2 text-xs" onClick={() => void setSelectedReport(null)}>
             Close decision review
           </button>
         </div>

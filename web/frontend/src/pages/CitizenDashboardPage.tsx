@@ -38,14 +38,15 @@ export function CitizenDashboardPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="text-xl font-semibold text-[#0F2537]">Welcome, {user?.name}</h1>
-          <p className="text-xs text-slate-500">Submit observations and monitor verified municipal progress.</p>
+          <p className="scip-eyebrow">Citizen dashboard</p>
+          <h1 className="scip-page-title mt-1.5">Welcome, {user?.name}</h1>
+          <p className="scip-page-subtitle">Submit observations and monitor verified municipal progress.</p>
         </div>
         <Link
           to="/citizen/report/new"
-          className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#0F2537] px-4 py-2 text-xs font-medium text-white hover:bg-[#193A56]"
+          className="scip-btn-primary shrink-0"
         >
           <FilePlus2 className="w-4 h-4" />
           Report an Issue
@@ -56,35 +57,35 @@ export function CitizenDashboardPage() {
 
       {/* Priority Quick Actions */}
       <div className="grid sm:grid-cols-3 gap-3">
-        <Link to="/citizen/report/new" className="rounded-lg border border-slate-200 bg-white p-4 hover:border-slate-300 transition-colors">
-          <div className="flex items-center gap-2 text-sm font-medium text-[#0F2537]">
-            <FilePlus2 className="w-4 h-4 text-[#0F766E]" />
-            <span>File New Grievance</span>
-          </div>
-          <p className="text-xs text-slate-500 mt-1">Guided 4-step report with GPS & photo evidence</p>
+        <Link to="/citizen/report/new" className="scip-card-hover group p-5">
+          <span className="mb-3 inline-flex h-10 w-10 items-center justify-center rounded-2xl bg-teal-brand/10 text-teal-brand-dark ring-1 ring-teal-brand/20 transition group-hover:bg-teal-brand/15">
+            <FilePlus2 className="w-5 h-5" />
+          </span>
+          <div className="text-sm font-bold text-navy-950">File New Grievance</div>
+          <p className="text-sm text-slate-brand mt-1 leading-relaxed">Guided 4-step report with GPS & photo evidence</p>
         </Link>
 
-        <Link to="/citizen/reports" className="rounded-lg border border-slate-200 bg-white p-4 hover:border-slate-300 transition-colors">
-          <div className="flex items-center gap-2 text-sm font-medium text-[#0F2537]">
-            <FileText className="w-4 h-4 text-[#0F766E]" />
-            <span>My Reports ({reports.length})</span>
-          </div>
-          <p className="text-xs text-slate-500 mt-1">Inspect 5-stage timelines & AI explanations</p>
+        <Link to="/citizen/reports" className="scip-card-hover group p-5">
+          <span className="mb-3 inline-flex h-10 w-10 items-center justify-center rounded-2xl bg-teal-brand/10 text-teal-brand-dark ring-1 ring-teal-brand/20 transition group-hover:bg-teal-brand/15">
+            <FileText className="w-5 h-5" />
+          </span>
+          <div className="text-sm font-bold text-navy-950">My Reports ({reports.length})</div>
+          <p className="text-sm text-slate-brand mt-1 leading-relaxed">Inspect 5-stage timelines & AI explanations</p>
         </Link>
 
-        <Link to="/citizen/notifications" className="rounded-lg border border-slate-200 bg-white p-4 hover:border-slate-300 transition-colors">
-          <div className="flex items-center gap-2 text-sm font-medium text-[#0F2537]">
-            <Bell className="w-4 h-4 text-[#0F766E]" />
-            <span>Notifications ({unread} unread)</span>
-          </div>
-          <p className="text-xs text-slate-500 mt-1">Lifecycle updates and incident links</p>
+        <Link to="/citizen/notifications" className="scip-card-hover group p-5">
+          <span className="mb-3 inline-flex h-10 w-10 items-center justify-center rounded-2xl bg-teal-brand/10 text-teal-brand-dark ring-1 ring-teal-brand/20 transition group-hover:bg-teal-brand/15">
+            <Bell className="w-5 h-5" />
+          </span>
+          <div className="text-sm font-bold text-navy-950">Notifications ({unread} unread)</div>
+          <p className="text-sm text-slate-brand mt-1 leading-relaxed">Lifecycle updates and incident links</p>
         </Link>
       </div>
 
       <section className="space-y-3">
         <div className="flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-[#0F2537]">Recent Submissions</h2>
-          <Link to="/citizen/reports" className="text-xs font-medium text-[#0F766E] hover:underline">
+          <h2 className="text-[15px] font-bold text-navy-950">Recent Submissions</h2>
+          <Link to="/citizen/reports" className="text-sm font-bold text-teal-brand-dark hover:underline">
             View all
           </Link>
         </div>
@@ -98,24 +99,24 @@ export function CitizenDashboardPage() {
             action={
               <Link
                 to="/citizen/report/new"
-                className="inline-flex items-center gap-1.5 rounded-md bg-[#0F2537] px-3.5 py-2 text-xs font-medium text-white"
+                className="scip-btn-primary px-4 py-2.5 text-sm"
               >
                 Report an Issue
               </Link>
             }
           />
         ) : (
-          <div className="divide-y divide-slate-200 rounded-lg border border-slate-200 bg-white">
+          <div className="scip-card divide-y divide-line overflow-hidden">
             {reports.slice(0, 5).map((r) => (
               <Link
                 key={r.id}
                 to={`/citizen/reports?id=${encodeURIComponent(r.id)}`}
-                className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-4 hover:bg-slate-50 transition-colors"
+                className="group flex flex-col gap-2 p-4 transition-colors hover:bg-surface sm:flex-row sm:items-center sm:justify-between sm:px-5"
               >
-                <div className="space-y-0.5 min-w-0">
-                  <div className="text-xs font-mono text-slate-500">{r.id}</div>
-                  <div className="text-sm font-medium text-[#0F2537] truncate">{r.title}</div>
-                  <div className="text-xs text-slate-500">
+                <div className="min-w-0 space-y-0.5">
+                  <div className="text-xs font-mono font-semibold text-slate-brand">{r.id}</div>
+                  <div className="truncate text-sm font-bold text-navy-950 group-hover:text-teal-brand-dark">{r.title}</div>
+                  <div className="text-xs text-slate-brand">
                     {r.category} • {r.locationName}
                   </div>
                 </div>

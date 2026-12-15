@@ -78,38 +78,39 @@ export function HumanDecisionPanel({ reportId, aiPriority, canDecide }: Props) {
     }
   };
 
-  if (loading) return <div>Loading decisions...</div>;
-  if (error) return <div>{error} <button onClick={() => void load()}>Retry</button></div>;
+  if (loading) return <div className="rounded-2xl border border-line bg-surface px-4 py-3 text-xs font-medium text-slate-brand">Loading decisions...</div>;
+  if (error) return <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-800">{error} <button type="button" onClick={() => void load()} className="rounded-full border border-red-200 bg-white px-3 py-1 font-bold text-red-700 shadow-card transition hover:bg-red-100">Retry</button></div>;
 
   return (
-    <section className="space-y-2 text-xs">
-      <h3 className="font-semibold text-[#0F2537]">Human Operational Decision</h3>
+    <section className="space-y-3 rounded-2xl border border-line bg-surface p-4 text-xs text-navy-950">
+      <h3 className="text-sm font-bold text-navy-950">Human Operational Decision</h3>
       {current ? (
-        <div>
-          <div>Operational priority: {current.operationalPriority}</div>
-          <div>Decision type: {current.decisionType}</div>
-          <div>Decided at: {current.createdAt}</div>
-          {current.overrideReason && <div>Reason: {current.overrideReason}</div>}
-        </div>
+        <dl className="grid gap-1.5 leading-relaxed sm:grid-cols-2">
+          <div><dt className="font-bold text-slate-brand">Operational priority</dt><dd className="font-semibold">{current.operationalPriority}</dd></div>
+          <div><dt className="font-bold text-slate-brand">Decision type</dt><dd className="font-semibold">{current.decisionType}</dd></div>
+          <div><dt className="font-bold text-slate-brand">Decided at</dt><dd>{current.createdAt}</dd></div>
+          {current.overrideReason && <div><dt className="font-bold text-slate-brand">Reason</dt><dd>{current.overrideReason}</dd></div>}
+        </dl>
       ) : (
-        <div>No human decision recorded yet.</div>
+        <div className="text-slate-brand">No human decision recorded yet.</div>
       )}
       {canDecide && (
-        <div className="space-y-2">
+        <div className="space-y-2.5 border-t border-line pt-3">
           <button
             type="button"
             onClick={() => void handleAccept()}
             disabled={submitting || !aiPriority}
-            className="rounded border border-slate-300 px-3 py-1 font-medium disabled:opacity-50"
+            className="scip-btn-teal px-3.5 py-2 text-xs disabled:opacity-50"
           >
             Accept AI recommendation
           </button>
-          <div className="space-y-1">
+          <div className="space-y-1.5">
             <div className="flex flex-wrap gap-2">
               <select
                 value={overridePriority}
                 onChange={(e) => setOverridePriority(e.target.value as 'P0' | 'P1' | 'P2' | 'P3')}
-                className="rounded border border-slate-300 px-2 py-1"
+                aria-label="Override priority"
+                className="scip-input w-auto text-xs"
               >
                 <option value="P0">P0</option>
                 <option value="P1">P1</option>
@@ -121,13 +122,14 @@ export function HumanDecisionPanel({ reportId, aiPriority, canDecide }: Props) {
                 onChange={(e) => setReason(e.target.value)}
                 onBlur={() => setReasonError(validateRequiredText(reason, 'Override reason', 5, 1000))}
                 placeholder="Override reason (min 5 chars)"
-                className="flex-1 rounded border border-slate-300 px-2 py-1"
+                aria-label="Override reason"
+                className="scip-input min-w-[12rem] flex-1 text-xs"
               />
               <button
                 type="button"
                 onClick={() => void handleOverride()}
                 disabled={submitting}
-                className="rounded bg-[#0F2537] px-3 py-1 text-white disabled:opacity-50"
+                className="scip-btn-primary px-3.5 py-2 text-xs disabled:opacity-50"
               >
                 Override
               </button>
@@ -136,13 +138,13 @@ export function HumanDecisionPanel({ reportId, aiPriority, canDecide }: Props) {
           </div>
         </div>
       )}
-      <button type="button" onClick={() => setShowHistory((v) => !v)} className="underline">
+      <button type="button" onClick={() => setShowHistory((v) => !v)} className="font-bold text-teal-brand-dark underline-offset-2 transition hover:underline">
         {showHistory ? 'Hide history' : 'Show history'}
       </button>
       {showHistory && (
-        <ul>
+        <ul className="space-y-1.5 rounded-xl border border-line bg-white p-3 text-slate-brand">
           {history.map((d) => (
-            <li key={d.id}>
+            <li key={d.id} className="leading-relaxed">
               {d.createdAt} - {d.decisionType} - AI: {d.aiRecommendedPriority ?? 'N/A'} → Operational: {d.operationalPriority}
               {d.overrideReason ? ` (${d.overrideReason})` : ''}
             </li>

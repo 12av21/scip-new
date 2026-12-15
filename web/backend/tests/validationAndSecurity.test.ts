@@ -222,6 +222,19 @@ describe('SCIP Comprehensive Input Validation, Security, OTP & Integrity Suite',
   });
 
   it('rejects invalid email, Indian mobile, PIN code, category, and coordinates (including Null Island)', async () => {
+    const numericNameReg = await apiJson(baseUrl, '/auth/register', {
+      method: 'POST',
+      body: { name: '1234567890', email: 'numeric.name@example.org', password: 'Password#123' },
+    });
+    assert.equal(numericNameReg.status, 400);
+    assert.match(numericNameReg.data.details.name[0], /letters/i);
+
+    const validNameReg = await apiJson(baseUrl, '/auth/register', {
+      method: 'POST',
+      body: { name: 'O’Connor Sharma', email: 'valid.name@example.org', password: 'Password#123' },
+    });
+    assert.equal(validNameReg.status, 202);
+
     const mismatchedPasswordReg = await apiJson(baseUrl, '/auth/register', {
       method: 'POST',
       body: {

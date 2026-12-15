@@ -289,9 +289,16 @@ const OptionalIndianPhone = z
     message: 'Enter a valid 10-digit Indian mobile number (optionally prefixed with +91).',
   });
 
+const PERSON_NAME_REGEX = /^\p{L}[\p{L}\p{M}]*(?:(?:\s+|['’.-]\s*)\p{L}[\p{L}\p{M}]*)*$/u;
+
 export const RegisterSchema = z
   .strictObject({
-    name: z.string().trim().min(2, 'Full name must be at least 2 characters.').max(100),
+    name: z
+      .string()
+      .trim()
+      .min(2, 'Full name must be at least 2 characters.')
+      .max(100, 'Full name cannot exceed 100 characters.')
+      .regex(PERSON_NAME_REGEX, 'Use letters, spaces, hyphens, apostrophes, or periods for the name.'),
     email: z.string().trim().email('Enter a valid email address.').max(150),
     password: z
       .string()

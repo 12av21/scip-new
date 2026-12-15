@@ -24,10 +24,10 @@ const FILTER_DEBOUNCE_MS = 400;
 
 function StatCard({ label, value, hint }: { label: string; value: number; hint?: string }) {
   return (
-    <div className="rounded-lg border border-slate-200 bg-white p-3">
-      <div className="text-[11px] font-medium uppercase tracking-wide text-slate-500">{label}</div>
-      <div className="mt-1 text-xl font-semibold tabular-nums text-[#0F2537]">{value}</div>
-      {hint && <div className="mt-0.5 text-[11px] text-slate-500">{hint}</div>}
+    <div className="scip-card-hover p-4">
+      <div className="text-[11px] font-bold uppercase tracking-[0.08em] text-slate-brand">{label}</div>
+      <div className="mt-1.5 text-2xl font-bold tracking-tight tabular-nums text-navy-950">{value}</div>
+      {hint && <div className="mt-1 text-[11px] leading-relaxed text-slate-brand">{hint}</div>}
     </div>
   );
 }
@@ -99,7 +99,7 @@ export function HotspotFiltersBar({
   return (
     <form
       data-testid="hotspot-filters"
-      className="flex flex-col gap-3 rounded-lg border border-slate-200 bg-white p-4 sm:flex-row sm:flex-wrap sm:items-end"
+      className="flex flex-col gap-3 rounded-lg border border-line bg-white p-4 sm:flex-row sm:flex-wrap sm:items-end"
       onSubmit={(e) => e.preventDefault()}
     >
       <label className="flex flex-col gap-1 text-[11px] font-medium text-slate-600" htmlFor="hotspot-category">
@@ -227,7 +227,7 @@ export function HotspotMap({
     <svg
       data-testid="hotspot-map"
       viewBox={`0 0 ${MAP_W} ${MAP_H}`}
-      className="h-auto w-full rounded-md border border-slate-200 bg-[#F8FAFC]"
+      className="h-auto w-full rounded-md border border-line bg-[#F8FAFC]"
       role="img"
       aria-label="Map of hotspot centers returned by the backend"
     >
@@ -297,7 +297,7 @@ function DetailStat({ label, value }: { label: string; value: string | number })
   return (
     <div className="rounded-md bg-slate-50 border border-slate-100 px-2.5 py-2">
       <div className="text-[10px] font-medium uppercase tracking-wide text-slate-500">{label}</div>
-      <div className="mt-0.5 text-sm font-semibold tabular-nums text-[#0F2537]">{value}</div>
+      <div className="mt-0.5 text-sm font-semibold tabular-nums text-navy-950">{value}</div>
     </div>
   );
 }
@@ -305,10 +305,10 @@ function DetailStat({ label, value }: { label: string; value: string | number })
 export function HotspotDetailPanel({ hotspot }: { hotspot: Hotspot }) {
   const coverage = hotspot.coordinateCoverage;
   return (
-    <div data-testid="hotspot-detail" className="rounded-lg border border-slate-200 bg-white p-4 space-y-4">
+    <div data-testid="hotspot-detail" className="rounded-lg border border-line bg-white p-4 space-y-4">
       <div>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-semibold text-[#0F2537]">{hotspot.category}</h3>
+          <h3 className="text-sm font-semibold text-navy-950">{hotspot.category}</h3>
           <span className="font-mono text-[11px] text-slate-500">{hotspot.hotspotId}</span>
         </div>
         <p className="text-xs text-slate-600 mt-1">{hotspot.summary}</p>
@@ -331,7 +331,7 @@ export function HotspotDetailPanel({ hotspot }: { hotspot: Hotspot }) {
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
         <div className="space-y-1.5">
-          <h4 className="font-semibold text-[#0F2537]">Coordinate coverage</h4>
+          <h4 className="font-semibold text-navy-950">Coordinate coverage</h4>
           <p className="text-slate-600">
             Source-qualified (geometry): <strong className="tabular-nums">{coverage.eligibleCoordinateCount}</strong>
           </p>
@@ -355,7 +355,7 @@ export function HotspotDetailPanel({ hotspot }: { hotspot: Hotspot }) {
           </p>
         </div>
         <div className="space-y-1.5">
-          <h4 className="font-semibold text-[#0F2537]">Location-source breakdown</h4>
+          <h4 className="font-semibold text-navy-950">Location-source breakdown</h4>
           {Object.entries(hotspot.locationSourceBreakdown).map(([source, n]) => (
             <p key={source} className="text-slate-600">
               {locationSourceLabel(source)}: <strong className="tabular-nums">{n}</strong>
@@ -365,7 +365,7 @@ export function HotspotDetailPanel({ hotspot }: { hotspot: Hotspot }) {
       </div>
 
       <div className="space-y-1.5">
-        <h4 className="text-xs font-semibold text-[#0F2537]">Explanation</h4>
+        <h4 className="text-xs font-semibold text-navy-950">Explanation</h4>
         <ul className="list-disc pl-4 space-y-1 text-xs text-slate-600">
           {hotspot.explanation.map((line, i) => (
             <li key={i}>{line}</li>
@@ -388,13 +388,13 @@ export function HotspotDetailPanel({ hotspot }: { hotspot: Hotspot }) {
       )}
 
       <div className="space-y-1.5">
-        <h4 className="text-xs font-semibold text-[#0F2537]">Representative reports</h4>
+        <h4 className="text-xs font-semibold text-navy-950">Representative reports</h4>
         <div className="flex flex-wrap gap-1.5">
           {hotspot.representativeReportIds.map((id) => (
             <Link
               key={id}
               to={`/operations/reports?id=${encodeURIComponent(id)}`}
-              className="rounded border border-slate-200 bg-slate-50 px-2 py-1 font-mono text-[11px] text-[#0F766E] hover:bg-teal-50"
+              className="rounded border border-line bg-slate-50 px-2 py-1 font-mono text-[11px] text-[#0F766E] hover:bg-teal-50"
             >
               {id}
             </Link>
@@ -460,15 +460,15 @@ export function HotspotsSection() {
   return (
     <section aria-label="Geographic Hotspot Intelligence" className="space-y-4">
       <div>
-        <h2 className="text-base font-semibold text-[#0F2537]">Geographic Hotspot Intelligence</h2>
+        <h2 className="text-base font-semibold text-navy-950">Geographic Hotspot Intelligence</h2>
         <p className="text-xs text-slate-500 mt-0.5">
           Qualifying hotspots from <span className="font-mono">GET /api/v1/analytics/hotspots</span> within your authorized
           scope. Marker size reflects independent supporting reports only — no severity or confidence score is invented.
         </p>
       </div>
 
-      <div className="rounded-lg border border-slate-200 bg-white p-3 text-[11px] leading-relaxed text-slate-600">
-        <strong className="text-[#0F2537]">How to read coordinates:</strong> GPS locations are client-declared, not
+      <div className="rounded-lg border border-line bg-white p-3 text-[11px] leading-relaxed text-slate-600">
+        <strong className="text-navy-950">How to read coordinates:</strong> GPS locations are client-declared, not
         independently authenticated. Manual map pins are user-selected. Geocoded/preset coordinates are uncertain and
         never define hotspot geometry. Unverified and invalid coordinates are excluded. Eligible coordinates below are
         source-qualified only — they are not independently verified GPS.
@@ -505,7 +505,7 @@ export function HotspotsSection() {
           <HotspotSummaryCards hotspots={data.hotspots} count={data.count} meta={data.meta} />
 
           <div data-testid="hotspot-layout" className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            <div className="lg:col-span-2 rounded-lg border border-slate-200 bg-white p-4 space-y-3">
+            <div className="lg:col-span-2 rounded-lg border border-line bg-white p-4 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
                 <span>
                   {data.hotspots.length} hotspot marker(s) • marker number = independent supporting reports
@@ -518,8 +518,8 @@ export function HotspotsSection() {
               <HotspotMap hotspots={data.hotspots} selectedId={selectedHotspot?.hotspotId ?? null} onSelect={setSelectedId} />
             </div>
 
-            <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
-              <h3 className="text-sm font-semibold text-[#0F2537]">Qualifying Hotspots</h3>
+            <div className="rounded-lg border border-line bg-white p-4 space-y-3">
+              <h3 className="text-sm font-semibold text-navy-950">Qualifying Hotspots</h3>
               {data.hotspots.length === 0 ? (
                 <EmptyState
                   title="No qualifying hotspots"
@@ -537,7 +537,7 @@ export function HotspotsSection() {
                         data-hotspot-id={h.hotspotId}
                         onClick={() => setSelectedId(h.hotspotId)}
                         className={`w-full text-left rounded-md border p-3 transition-colors ${
-                          active ? 'border-[#0F766E] bg-teal-50/40' : 'border-slate-200 hover:bg-slate-50'
+                          active ? 'border-[#0F766E] bg-teal-50/40' : 'border-line hover:bg-slate-50'
                         }`}
                       >
                         <div className="flex justify-between items-center text-xs">
@@ -546,7 +546,7 @@ export function HotspotsSection() {
                             {h.independentSupportingReports} independent
                           </span>
                         </div>
-                        <div className="text-xs font-semibold text-[#0F2537] mt-1">{h.category}</div>
+                        <div className="text-xs font-semibold text-navy-950 mt-1">{h.category}</div>
                         <div className="text-[11px] text-slate-500 flex items-center gap-1 mt-0.5">
                           <MapPin className="w-3 h-3" />
                           {h.centerLat.toFixed(4)}, {h.centerLon.toFixed(4)} • {Math.round(h.radiusMeters)}m radius •{' '}

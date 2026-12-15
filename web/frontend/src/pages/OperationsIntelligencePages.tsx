@@ -86,9 +86,9 @@ export function GeoIntelligencePage() {
     ctx.clearRect(0, 0, w, h);
 
     // Subtle civic grid background
-    ctx.fillStyle = '#F8FAFC';
+    ctx.fillStyle = '#F5F7FA';
     ctx.fillRect(0, 0, w, h);
-    ctx.strokeStyle = '#E2E8F0';
+    ctx.strokeStyle = '#E5EAF0';
     ctx.lineWidth = 1;
     for (let x = 40; x < w; x += 60) {
       ctx.beginPath();
@@ -132,9 +132,9 @@ export function GeoIntelligencePage() {
       const isSelected = c.clusterId === selectedClusterId;
       ctx.beginPath();
       ctx.arc(pt.x, pt.y, isSelected ? 34 : 24, 0, Math.PI * 2);
-      ctx.fillStyle = isSelected ? 'rgba(15, 118, 110, 0.16)' : 'rgba(15, 37, 55, 0.08)';
+      ctx.fillStyle = isSelected ? 'rgba(15, 157, 145, 0.16)' : 'rgba(16, 42, 67, 0.08)';
       ctx.fill();
-      ctx.strokeStyle = isSelected ? '#0F766E' : '#64748B';
+      ctx.strokeStyle = isSelected ? '#0F9D91' : '#486581';
       ctx.lineWidth = isSelected ? 2 : 1;
       ctx.stroke();
     }
@@ -164,8 +164,9 @@ export function GeoIntelligencePage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-xl font-semibold text-[#0F2537]">Geospatial Intelligence & DBSCAN Clusters</h1>
-        <p className="text-xs text-slate-500 mt-0.5">
+        <p className="scip-eyebrow">Geo intelligence</p>
+        <h1 className="scip-page-title mt-1.5">Geospatial Intelligence & DBSCAN Clusters</h1>
+        <p className="scip-page-subtitle">
           Interactive coordinate projection of scoped observations and spatio-temporal clusters.
         </p>
       </div>
@@ -176,7 +177,7 @@ export function GeoIntelligencePage() {
         <div className="py-10 text-sm text-slate-500">Projecting geospatial clusters…</div>
       ) : (
         <div className="grid lg:grid-cols-3 gap-6">
-          <div className="lg:col-span-2 rounded-lg border border-slate-200 bg-white p-4 space-y-3">
+          <div className="lg:col-span-2 rounded-lg border border-line bg-white p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
               <span>{reports.length} plotted observation(s) • {clusters.length} cluster(s)</span>
               <div className="flex items-center gap-3">
@@ -191,12 +192,12 @@ export function GeoIntelligencePage() {
               data-testid="dbscan-canvas"
               width={720}
               height={420}
-              className="w-full h-auto rounded-md border border-slate-200"
+              className="w-full h-auto rounded-md border border-line"
             />
           </div>
 
-          <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
-            <h2 className="text-sm font-semibold text-[#0F2537]">Detected Clusters</h2>
+          <div className="rounded-lg border border-line bg-white p-4 space-y-3">
+            <h2 className="text-sm font-semibold text-navy-950">Detected Clusters</h2>
             {clusters.length === 0 ? (
               <EmptyState title="No clusters detected" description="At least 2 nearby reports in the same category and time window form a cluster." />
             ) : (
@@ -211,14 +212,14 @@ export function GeoIntelligencePage() {
                       data-cluster-id={c.clusterId}
                       onClick={() => setSelectedClusterId(c.clusterId)}
                       className={`w-full text-left rounded-md border p-3 transition-colors ${
-                        active ? 'border-[#0F766E] bg-teal-50/40' : 'border-slate-200 hover:bg-slate-50'
+                        active ? 'border-[#0F766E] bg-teal-50/40' : 'border-line hover:bg-slate-50'
                       }`}
                     >
                       <div className="flex justify-between items-center text-xs">
                         <span className="font-mono text-slate-500">{c.clusterId}</span>
                         <span className="font-medium text-[#0F766E] tabular-nums">{c.reportCount} reports</span>
                       </div>
-                      <div className="text-xs font-semibold text-[#0F2537] mt-1">{c.category}</div>
+                      <div className="text-xs font-semibold text-navy-950 mt-1">{c.category}</div>
                       <div className="text-[11px] text-slate-500 flex items-center gap-1 mt-0.5">
                         <MapPin className="w-3 h-3" />
                         {c.latitude.toFixed(4)}, {c.longitude.toFixed(4)} • {c.radiusMeters}m radius
@@ -274,8 +275,9 @@ export function DecisionSupportPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-xl font-semibold text-[#0F2537]">Decision Support Agent</h1>
-        <p className="text-xs text-slate-500 mt-0.5">
+        <p className="scip-eyebrow">Decision support</p>
+        <h1 className="scip-page-title mt-1.5">Decision Support Agent</h1>
+        <p className="scip-page-subtitle">
           Permission-checked analytical agent synthesizing live database counts, risk scoring, and DBSCAN clusters within your RBAC scope.
         </p>
       </div>
@@ -291,7 +293,7 @@ export function DecisionSupportPage() {
               setQueryError(null);
               void runQuery(p);
             }}
-            className="rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+            className="rounded-md border border-line bg-white px-3 py-1.5 text-xs text-slate-700 hover:bg-slate-50 disabled:opacity-50"
           >
             {p}
           </button>
@@ -320,7 +322,7 @@ export function DecisionSupportPage() {
           <button
             type="submit"
             disabled={loading}
-            className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#0F2537] px-4 py-2 text-sm font-medium text-white hover:bg-[#193A56] disabled:opacity-50"
+            className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-gradient-to-b from-navy-800 to-navy-950 px-4 py-2 text-sm font-medium text-white hover:from-navy-700 hover:to-navy-900 disabled:opacity-50"
           >
             <Send className="w-3.5 h-3.5" />
             {loading ? 'Analyzing…' : 'Run Briefing'}
@@ -333,13 +335,13 @@ export function DecisionSupportPage() {
 
       {briefing && (
         <div className="space-y-4">
-          <div className="rounded-lg border border-slate-200 bg-white p-5 space-y-3">
+          <div className="rounded-lg border border-line bg-white p-5 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Cpu className="w-4 h-4 text-[#0F766E]" />
-                <span className="text-sm font-semibold text-[#0F2537]">Executive Briefing</span>
+                <span className="text-sm font-semibold text-navy-950">Executive Briefing</span>
               </div>
-              <span className="rounded bg-slate-100 border border-slate-200 px-2 py-0.5 text-[11px] font-medium text-slate-700">
+              <span className="rounded bg-slate-100 border border-line px-2 py-0.5 text-[11px] font-medium text-slate-700">
                 {briefing.isLocalFallback
                   ? 'Deterministic Local Engine (No External LLM)'
                   : `Model: ${briefing.modelUsed}`}
@@ -354,9 +356,9 @@ export function DecisionSupportPage() {
 
           <div className="grid md:grid-cols-3 gap-4">
             {briefing.toolResults.map((tool) => (
-              <div key={tool.toolName} className="rounded-lg border border-slate-200 bg-white p-4 space-y-2">
+              <div key={tool.toolName} className="rounded-lg border border-line bg-white p-4 space-y-2">
                 <div className="flex items-center justify-between text-xs">
-                  <span className="font-semibold text-[#0F2537]">{tool.toolName}</span>
+                  <span className="font-semibold text-navy-950">{tool.toolName}</span>
                   <span className="text-slate-400 tabular-nums">{tool.executionTimeMs}ms</span>
                 </div>
                 <p className="text-xs text-slate-700">{tool.summary}</p>
@@ -369,8 +371,8 @@ export function DecisionSupportPage() {
             ))}
           </div>
 
-          <div className="rounded-lg border border-slate-200 bg-white p-5 space-y-2">
-            <h2 className="text-sm font-semibold text-[#0F2537]">Recommended Human Actions</h2>
+          <div className="rounded-lg border border-line bg-white p-5 space-y-2">
+            <h2 className="text-sm font-semibold text-navy-950">Recommended Human Actions</h2>
             <ul className="text-xs text-slate-700 list-disc pl-4 space-y-1">
               {briefing.recommendedActions.map((a) => (
                 <li key={a}>{a}</li>

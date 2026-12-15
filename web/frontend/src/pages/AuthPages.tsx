@@ -8,7 +8,7 @@ import {
   validateEmail,
   validateOptionalIndianMobile,
   validatePassword,
-  validateRequiredText,
+  validatePersonName,
 } from '../lib/validation';
 import { ErrorAlert, FieldError, SuccessAlert } from '../components/UiPrimitives';
 import {
@@ -191,10 +191,11 @@ export function LoginPage() {
   };
 
   return (
-    <div className="max-w-md mx-auto px-4 py-12 space-y-6">
-      <div className="space-y-1">
-        <h1 className="text-2xl font-semibold text-[#0F2537]">Sign in to SCIP</h1>
-        <p className="text-xs text-slate-600">
+    <div className="mx-auto w-full max-w-md px-4 py-10 sm:py-14 space-y-6">
+      <div className="space-y-2 text-center">
+        <span className="inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-navy-800 to-navy-950 text-sm font-extrabold text-white shadow-card ring-1 ring-navy-950/10">SC</span>
+        <h1 className="text-2xl font-bold tracking-tight text-navy-950 sm:text-[1.75rem]">Sign in to SCIP</h1>
+        <p className="text-sm leading-relaxed text-slate-brand">
           Access citizen grievance filing or role-scoped municipal operations.
         </p>
       </div>
@@ -206,7 +207,7 @@ export function LoginPage() {
         <form
           noValidate
           onSubmit={handleClaimAdmin}
-          className="rounded-lg border border-teal-200 bg-teal-50/60 p-4 space-y-3"
+          className="rounded-2xl border border-teal-brand/30 bg-teal-brand/[0.06] p-5 space-y-3 shadow-card"
         >
           <div className="flex items-center gap-2 text-xs font-semibold text-[#0F766E]">
             <Shield className="w-4 h-4" />
@@ -233,14 +234,14 @@ export function LoginPage() {
                 });
               }}
               placeholder="Choose admin password (min 8 chars)"
-              className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm focus:border-[#0F766E] focus:outline-none"
+              className="scip-input"
             />
             <FieldError id="claim-pw-error" message={fieldErrors.claimPassword} />
           </div>
           <button
             type="submit"
             disabled={loading}
-            className="w-full rounded-md bg-[#0F766E] py-2 text-xs font-medium text-white hover:bg-[#0D655E] disabled:opacity-50"
+            className="scip-btn-teal w-full disabled:opacity-50"
           >
             Claim & Sign In as Super Admin
           </button>
@@ -248,8 +249,8 @@ export function LoginPage() {
       )}
 
       {firebaseAuthEnabled && (
-        <div className="rounded-lg border border-slate-200 bg-white p-5 space-y-3">
-          <div className="text-xs font-semibold text-[#0F2537]">Sign in with Firebase</div>
+        <div className="scip-card space-y-3 p-6">
+          <div className="text-sm font-bold text-navy-950">Sign in with Firebase</div>
           {providerError && <ErrorAlert message={providerError} />}
           {emailOtpSent && (
             <SuccessAlert message="Email sign-in link sent. Open it on this device to complete sign-in." />
@@ -314,9 +315,9 @@ export function LoginPage() {
         </div>
       )}
 
-      <form noValidate onSubmit={handleLogin} className="rounded-lg border border-slate-200 bg-white p-5 space-y-4">
+      <form noValidate onSubmit={handleLogin} className="scip-card space-y-4 p-6">
         <div className="space-y-1.5">
-          <label htmlFor="login-email" className="block text-xs font-medium text-slate-700">Email address</label>
+          <label htmlFor="login-email" className="scip-label">Email address</label>
           <input
             id="login-email"
             type="email"
@@ -326,12 +327,12 @@ export function LoginPage() {
             onChange={(e) => setEmail(e.target.value)}
             onBlur={() => validateLoginField('email', email)}
             placeholder="name@scip.gov"
-            className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-[#0F766E] focus:outline-none"
+            className="scip-input"
           />
           <FieldError id="login-email-error" message={fieldErrors.email} />
         </div>
         <div className="space-y-1.5">
-          <label htmlFor="login-password" className="block text-xs font-medium text-slate-700">Password</label>
+          <label htmlFor="login-password" className="scip-label">Password</label>
           <input
             id="login-password"
             type="password"
@@ -340,20 +341,20 @@ export function LoginPage() {
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             onBlur={() => validateLoginField('password', password)}
-            className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-[#0F766E] focus:outline-none"
+            className="scip-input"
           />
           <FieldError id="login-password-error" message={fieldErrors.password} />
         </div>
         <button
           type="submit"
           disabled={loading}
-          className="w-full rounded-md bg-[#0F2537] py-2.5 text-sm font-medium text-white hover:bg-[#193A56] disabled:opacity-50"
+          className="scip-btn-primary w-full py-3 text-[15px] disabled:opacity-50"
         >
           {loading ? 'Signing in…' : 'Sign In'}
         </button>
-        <p className="text-xs text-center text-slate-500">
+        <p className="text-sm text-center text-slate-brand">
           New resident?{' '}
-          <Link to="/register" className="text-[#0F766E] font-medium hover:underline">
+          <Link to="/register" className="font-bold text-teal-brand-dark hover:underline">
             Create citizen account
           </Link>
         </p>
@@ -363,7 +364,7 @@ export function LoginPage() {
 }
 
 export function RegisterPage() {
-  const { register, allowCitizenRegistration } = useAuth();
+  const { register, loginWithFirebase, allowCitizenRegistration } = useAuth();
   const navigate = useNavigate();
 
   const [name, setName] = useState('');
@@ -373,6 +374,7 @@ export function RegisterPage() {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
+  const [providerLoading, setProviderLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const validateField = (
@@ -380,7 +382,7 @@ export function RegisterPage() {
     value: string
   ): string | null => {
     let msg: string | null = null;
-    if (field === 'name') msg = validateRequiredText(value, 'Full name', 2, 100);
+    if (field === 'name') msg = validatePersonName(value);
     else if (field === 'email') msg = validateEmail(value);
     else if (field === 'phone') msg = validateOptionalIndianMobile(value);
     else if (field === 'password') msg = validatePassword(value, true);
@@ -396,11 +398,27 @@ export function RegisterPage() {
     return msg;
   };
 
+  const handleGoogleSignUp = async () => {
+    if (providerLoading || loading) return;
+    setProviderLoading(true);
+    setError(null);
+    try {
+      const credential = await signInWithGoogle();
+      const idToken = await credential.user.getIdToken(true);
+      const user = await loginWithFirebase(idToken);
+      navigate(user.role === 'citizen' ? '/citizen/dashboard' : '/operations');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Google sign-up failed.');
+    } finally {
+      setProviderLoading(false);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (loading) return;
+    if (loading || providerLoading) return;
     const errs: Record<string, string> = {};
-    const n = validateRequiredText(name, 'Full name', 2, 100);
+    const n = validatePersonName(name);
     const em = validateEmail(email);
     const ph = validateOptionalIndianMobile(phone);
     const pw = validatePassword(password, true);
@@ -438,10 +456,11 @@ export function RegisterPage() {
   };
 
   return (
-    <div className="max-w-md mx-auto px-4 py-12 space-y-6">
-      <div className="space-y-1">
-        <h1 className="text-2xl font-semibold text-[#0F2537]">Create Citizen Account</h1>
-        <p className="text-xs text-slate-600">Register to submit civic reports, attach evidence, and receive updates.</p>
+    <div className="mx-auto w-full max-w-md px-4 py-10 sm:py-14 space-y-6">
+      <div className="space-y-2 text-center">
+        <span className="inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-navy-800 to-navy-950 text-sm font-extrabold text-white shadow-card ring-1 ring-navy-950/10">SC</span>
+        <h1 className="text-2xl font-bold tracking-tight text-navy-950 sm:text-[1.75rem]">Create Citizen Account</h1>
+        <p className="text-sm leading-relaxed text-slate-brand">Register to submit civic reports, attach evidence, and receive updates.</p>
       </div>
 
       {!allowCitizenRegistration ? (
@@ -449,89 +468,111 @@ export function RegisterPage() {
       ) : (
         <>
           {error && <ErrorAlert message={error} />}
-          <form noValidate onSubmit={handleSubmit} className="rounded-lg border border-slate-200 bg-white p-5 space-y-4">
+          {firebaseAuthEnabled && (
+            <div className="scip-card space-y-3 p-6">
+              <button
+                type="button"
+                disabled={loading || providerLoading}
+                onClick={handleGoogleSignUp}
+                className="w-full rounded-md border border-slate-300 bg-white px-3 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              >
+                {providerLoading ? 'Connecting to Google…' : 'Sign up with Google'}
+              </button>
+              <p className="text-center text-xs text-slate-brand">or register with email</p>
+            </div>
+          )}
+          <form noValidate onSubmit={handleSubmit} className="scip-card space-y-4 p-6">
             <div className="space-y-1.5">
-              <label htmlFor="reg-name" className="block text-xs font-medium text-slate-700">Full Name</label>
+              <label htmlFor="reg-name" className="scip-label">Full Name</label>
               <input
                 id="reg-name"
                 type="text"
+                autoComplete="name"
+                maxLength={100}
                 aria-invalid={Boolean(fieldErrors.name)}
                 aria-describedby={fieldErrors.name ? 'reg-name-error' : undefined}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 onBlur={() => validateField('name', name)}
-                className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-[#0F766E] focus:outline-none"
+                className="scip-input"
               />
               <FieldError id="reg-name-error" message={fieldErrors.name} />
             </div>
             <div className="space-y-1.5">
-              <label htmlFor="reg-email" className="block text-xs font-medium text-slate-700">Email Address</label>
+              <label htmlFor="reg-email" className="scip-label">Email Address</label>
               <input
                 id="reg-email"
                 type="email"
+                autoComplete="email"
+                maxLength={150}
                 aria-invalid={Boolean(fieldErrors.email)}
                 aria-describedby={fieldErrors.email ? 'reg-email-error' : undefined}
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 onBlur={() => validateField('email', email)}
-                className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-[#0F766E] focus:outline-none"
+                className="scip-input"
               />
               <FieldError id="reg-email-error" message={fieldErrors.email} />
             </div>
             <div className="space-y-1.5">
-              <label htmlFor="reg-phone" className="block text-xs font-medium text-slate-700">Indian Mobile (Optional)</label>
+              <label htmlFor="reg-phone" className="scip-label">Indian Mobile (Optional)</label>
               <input
                 id="reg-phone"
                 type="tel"
+                autoComplete="tel"
+                maxLength={24}
                 aria-invalid={Boolean(fieldErrors.phone)}
                 aria-describedby={fieldErrors.phone ? 'reg-phone-error' : undefined}
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
                 onBlur={() => validateField('phone', phone)}
                 placeholder="+91 9811001122"
-                className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-[#0F766E] focus:outline-none"
+                className="scip-input"
               />
               <FieldError id="reg-phone-error" message={fieldErrors.phone} />
             </div>
             <div className="space-y-1.5">
-              <label htmlFor="reg-password" className="block text-xs font-medium text-slate-700">Password (min 8 characters)</label>
+              <label htmlFor="reg-password" className="scip-label">Password (min 8 characters)</label>
               <input
                 id="reg-password"
                 type="password"
+                autoComplete="new-password"
+                maxLength={128}
                 aria-invalid={Boolean(fieldErrors.password)}
                 aria-describedby={fieldErrors.password ? 'reg-password-error' : undefined}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 onBlur={() => validateField('password', password)}
-                className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-[#0F766E] focus:outline-none"
+                className="scip-input"
               />
               <FieldError id="reg-password-error" message={fieldErrors.password} />
             </div>
             <div className="space-y-1.5">
-              <label htmlFor="reg-confirm-password" className="block text-xs font-medium text-slate-700">Confirm Password</label>
+              <label htmlFor="reg-confirm-password" className="scip-label">Confirm Password</label>
               <input
                 id="reg-confirm-password"
                 type="password"
                 autoComplete="new-password"
+                maxLength={128}
                 aria-invalid={Boolean(fieldErrors.confirmPassword)}
                 aria-describedby={fieldErrors.confirmPassword ? 'reg-confirm-password-error' : undefined}
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}
                 onBlur={() => validateField('confirmPassword', confirmPassword)}
-                className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-[#0F766E] focus:outline-none"
+                className="scip-input"
               />
               <FieldError id="reg-confirm-password-error" message={fieldErrors.confirmPassword} />
             </div>
             <button
               type="submit"
-              disabled={loading}
-              className="w-full rounded-md bg-[#0F766E] py-2.5 text-sm font-medium text-white hover:bg-[#0D655E] disabled:opacity-50"
+              disabled={loading || providerLoading}
+              className="scip-btn-teal w-full py-3 text-[15px] disabled:opacity-50"
             >
               {loading ? 'Creating account…' : 'Create Account'}
             </button>
-            <p className="text-xs text-center text-slate-500">
+            <p className="text-sm text-center text-slate-brand">
               Already registered?{' '}
-              <Link to="/login" className="text-[#0F2537] font-medium hover:underline">
+              <Link to="/login" className="font-bold text-navy-950 hover:text-teal-brand-dark hover:underline">
                 Sign in
               </Link>
             </p>

@@ -100,23 +100,24 @@ export function OperationsOverviewPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold text-[#0F2537]">Operations Overview</h1>
-          <p className="text-xs text-slate-500 mt-0.5">
+          <p className="scip-eyebrow">Operations</p>
+          <h1 className="scip-page-title mt-1.5">Operations Overview</h1>
+          <p className="scip-page-subtitle">
             Scoped view for {user?.name} ({user?.departmentName ?? user?.role.replace(/_/g, ' ')})
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <Link
             to="/operations/incidents"
-            className="rounded-lg bg-[#0F2537] px-3.5 py-2 text-xs font-medium text-white hover:bg-[#193A56]"
+            className="scip-btn-primary px-4 py-2.5 text-sm"
           >
             Review Incidents
           </Link>
           <Link
             to="/operations/decision-support"
-            className="rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-[#0F2537] hover:bg-slate-50"
+            className="scip-btn-secondary px-4 py-2.5 text-sm"
           >
             Decision Agent
           </Link>
@@ -134,18 +135,18 @@ export function OperationsOverviewPage() {
             { label: 'DBSCAN Clusters', value: analytics.totals.clusters },
             { label: 'Resolved Cases', value: analytics.totals.resolvedReports },
           ].map((stat) => (
-            <div key={stat.label} className="rounded-lg border border-slate-200 bg-white p-4">
-              <div className="text-2xl font-semibold text-[#0F2537] tabular-nums">{stat.value}</div>
-              <div className="text-xs text-slate-500 mt-1">{stat.label}</div>
+            <div key={stat.label} className="scip-card-hover p-4 sm:p-5">
+              <div className="text-[1.65rem] font-bold leading-none tracking-tight text-navy-950 tabular-nums">{stat.value}</div>
+              <div className="mt-2 text-xs font-semibold text-slate-brand">{stat.label}</div>
             </div>
           ))}
         </div>
       )}
 
-      <div className="rounded-lg border border-slate-200 bg-white overflow-hidden">
-        <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-[#0F2537]">Priority Incident Queue</h2>
-          <Link to="/operations/incidents" className="text-xs font-medium text-[#0F766E] hover:underline">
+      <div className="rounded-lg border border-line bg-white overflow-hidden">
+        <div className="px-4 py-3 border-b border-line flex items-center justify-between">
+          <h2 className="text-sm font-semibold text-navy-950">Priority Incident Queue</h2>
+          <Link to="/operations/incidents" className="text-xs font-medium text-teal-brand-dark hover:underline">
             View all
           </Link>
         </div>
@@ -176,7 +177,7 @@ export function OperationsOverviewPage() {
                         </span>
                       )}
                     </div>
-                    <div className="text-sm font-medium text-[#0F2537] truncate">{inc.title}</div>
+                    <div className="text-sm font-medium text-navy-950 truncate">{inc.title}</div>
                     <div className="text-xs text-slate-500 flex items-center gap-1">
                       <MapPin className="w-3.5 h-3.5" />
                       {inc.locationName} ({inc.reportIds.length} report{inc.reportIds.length === 1 ? '' : 's'})
@@ -229,7 +230,7 @@ export function OperationsIncidentsPage() {
   return (
     <div className="space-y-5">
       <div>
-        <h1 className="text-xl font-semibold text-[#0F2537]">Incidents & AI Clusters</h1>
+        <h1 className="scip-page-title">Incidents & AI Clusters</h1>
         <p className="text-xs text-slate-500 mt-0.5">
           AI-proposed incidents require human confirmation before field dispatch or closure.
         </p>
@@ -239,7 +240,7 @@ export function OperationsIncidentsPage() {
         <select
           value={statusFilter}
           onChange={(e) => setStatusFilter(e.target.value)}
-          className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-[#0F2537]"
+          className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-navy-950"
         >
           <option value="">All Statuses</option>
           {['potential', 'under_review', 'confirmed', 'in_progress', 'resolved', 'closed', 'dismissed'].map((s) => (
@@ -252,7 +253,7 @@ export function OperationsIncidentsPage() {
         <select
           value={priorityFilter}
           onChange={(e) => setPriorityFilter(e.target.value)}
-          className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-[#0F2537]"
+          className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-navy-950"
         >
           <option value="">All Priorities</option>
           {['P1_CRITICAL', 'P2_HIGH', 'P3_MEDIUM', 'P4_LOW'].map((p) => (
@@ -270,7 +271,7 @@ export function OperationsIncidentsPage() {
       ) : incidents.length === 0 ? (
         <EmptyState title="No matching incidents" description="Adjust filters or verify department assignment scope." />
       ) : (
-        <div className="rounded-lg border border-slate-200 bg-white divide-y divide-slate-200">
+        <div className="rounded-lg border border-line bg-white divide-y divide-slate-200">
           {incidents.map((inc) => (
             <Link
               key={inc.id}
@@ -289,7 +290,7 @@ export function OperationsIncidentsPage() {
                       </span>
                     )}
                   </div>
-                  <div className="text-sm font-semibold text-[#0F2537]">{inc.title}</div>
+                  <div className="text-sm font-semibold text-navy-950">{inc.title}</div>
                   <p className="text-xs text-slate-600 line-clamp-2">{inc.description}</p>
                   <div className="text-[11px] text-slate-500">
                     {inc.locationName} • {inc.reportIds.length} linked report(s) • Dept:{' '}
@@ -425,7 +426,7 @@ export function OperationsIncidentDetailPage() {
 
   return (
     <div className="space-y-6">
-      <Link to="/operations/incidents" className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-[#0F2537]">
+      <Link to="/operations/incidents" className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-navy-950">
         <ArrowLeft className="w-3.5 h-3.5" />
         Back to Incidents
       </Link>
@@ -438,11 +439,11 @@ export function OperationsIncidentDetailPage() {
         </div>
       )}
 
-      <div className="rounded-lg border border-slate-200 bg-white p-5 space-y-4">
+      <div className="rounded-lg border border-line bg-white p-5 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <div className="text-xs font-mono text-slate-500">{incident.id}</div>
-            <h1 className="text-lg font-semibold text-[#0F2537] mt-0.5">{incident.title}</h1>
+            <h1 className="text-lg font-semibold text-navy-950 mt-0.5">{incident.title}</h1>
             <p className="text-xs text-slate-500 mt-1">
               {incident.category} • {incident.locationName} ({incident.latitude.toFixed(4)}, {incident.longitude.toFixed(4)})
             </p>
@@ -459,21 +460,21 @@ export function OperationsIncidentDetailPage() {
         <div className="grid sm:grid-cols-4 gap-3 pt-2 border-t border-slate-100 text-xs">
           <div>
             <span className="text-slate-500 block">Human Review</span>
-            <span className="font-medium text-[#0F2537]">
+            <span className="font-medium text-navy-950">
               {incident.humanReviewed ? `Reviewed by ${incident.reviewedBy ?? 'Officer'}` : 'Pending Verification'}
             </span>
           </div>
           <div>
             <span className="text-slate-500 block">Department</span>
-            <span className="font-medium text-[#0F2537]">{incident.assignedDepartmentName ?? 'Unassigned'}</span>
+            <span className="font-medium text-navy-950">{incident.assignedDepartmentName ?? 'Unassigned'}</span>
           </div>
           <div>
             <span className="text-slate-500 block">Field Officer</span>
-            <span className="font-medium text-[#0F2537]">{incident.assignedOfficerName ?? 'Unassigned'}</span>
+            <span className="font-medium text-navy-950">{incident.assignedOfficerName ?? 'Unassigned'}</span>
           </div>
           <div>
             <span className="text-slate-500 block">Confidence / Geo</span>
-            <span className="font-medium text-[#0F2537] tabular-nums">
+            <span className="font-medium text-navy-950 tabular-nums">
               {Math.round(incident.confidence * 100)}% / {Math.round(incident.geographicConfidence * 100)}%
             </span>
           </div>
@@ -482,24 +483,24 @@ export function OperationsIncidentDetailPage() {
 
       <div className="grid lg:grid-cols-2 gap-6">
         {riskScore && (
-          <div className="rounded-lg border border-slate-200 bg-white p-5 space-y-3">
+          <div className="rounded-lg border border-line bg-white p-5 space-y-3">
             <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-[#0F2537]">Explainable Risk Breakdown</h2>
-              <span className="text-sm font-semibold text-[#0F766E] tabular-nums">{riskScore.score}/100</span>
+              <h2 className="text-sm font-semibold text-navy-950">Explainable Risk Breakdown</h2>
+              <span className="text-sm font-semibold text-teal-brand-dark tabular-nums">{riskScore.score}/100</span>
             </div>
             <p className="text-xs text-slate-600">{riskScore.explanation}</p>
             <div className="space-y-2.5 pt-1">
               {riskScore.factors.map((f) => (
                 <div key={f.factor} className="space-y-1">
                   <div className="flex justify-between text-xs">
-                    <span className="font-medium text-[#0F2537]">{f.factor}</span>
+                    <span className="font-medium text-navy-950">{f.factor}</span>
                     <span className="text-slate-500 tabular-nums">
                       {Math.round(f.score)}/100 (weight {Math.round(f.weight * 100)}%)
                     </span>
                   </div>
                   <div className="h-1.5 rounded-full bg-slate-100 overflow-hidden">
                     <div
-                      className="h-full bg-[#0F766E]"
+                      className="h-full bg-gradient-to-b from-teal-brand to-teal-brand-dark"
                       style={{ width: `${Math.min(100, Math.max(4, Math.round(f.score)))}%` }}
                     />
                   </div>
@@ -511,10 +512,10 @@ export function OperationsIncidentDetailPage() {
         )}
 
         {canReview ? (
-          <form noValidate onSubmit={handleReviewSubmit} className="rounded-lg border border-slate-200 bg-white p-5 space-y-3.5">
+          <form noValidate onSubmit={handleReviewSubmit} className="rounded-lg border border-line bg-white p-5 space-y-3.5">
             <div className="flex items-center gap-2">
-              <ShieldAlert className="w-4 h-4 text-[#0F766E]" />
-              <h2 className="text-sm font-semibold text-[#0F2537]">Human Verification & Assignment</h2>
+              <ShieldAlert className="w-4 h-4 text-teal-brand-dark" />
+              <h2 className="text-sm font-semibold text-navy-950">Human Verification & Assignment</h2>
             </div>
 
             <div className="grid sm:grid-cols-2 gap-3">
@@ -595,21 +596,21 @@ export function OperationsIncidentDetailPage() {
             <button
               type="submit"
               disabled={submitting}
-              className="rounded-lg bg-[#0F2537] px-4 py-2 text-xs font-medium text-white hover:bg-[#193A56] disabled:opacity-50"
+              className="rounded-lg bg-gradient-to-b from-navy-800 to-navy-950 px-4 py-2 text-xs font-medium text-white hover:from-navy-700 hover:to-navy-900 disabled:opacity-50"
             >
               {submitting ? 'Saving…' : 'Record Human Decision'}
             </button>
           </form>
         ) : (
-          <div className="rounded-lg border border-slate-200 bg-white p-5 text-xs text-slate-600">
+          <div className="rounded-lg border border-line bg-white p-5 text-xs text-slate-600">
             Read-only analyst scope. Operational verification actions require Officer, Department Officer, Authority, or Admin credentials.
           </div>
         )}
       </div>
 
       {/* Linked Reports */}
-      <div className="rounded-lg border border-slate-200 bg-white p-5 space-y-3">
-        <h2 className="text-sm font-semibold text-[#0F2537]">Linked Citizen Observations ({linkedReports.length})</h2>
+      <div className="rounded-lg border border-line bg-white p-5 space-y-3">
+        <h2 className="text-sm font-semibold text-navy-950">Linked Citizen Observations ({linkedReports.length})</h2>
         {linkedReports.length === 0 ? (
           <p className="text-xs text-slate-500">No linked observations found.</p>
         ) : (
@@ -620,7 +621,7 @@ export function OperationsIncidentDetailPage() {
                   <div className="text-xs font-mono text-slate-500">
                     {r.id} • {r.citizenName} ({r.locationSource})
                   </div>
-                  <div className="text-sm font-medium text-[#0F2537]">{r.title}</div>
+                  <div className="text-sm font-medium text-navy-950">{r.title}</div>
                   <p className="text-xs text-slate-600 mt-0.5">{r.description}</p>
                 </div>
                 <div className="flex items-center gap-2">
@@ -634,10 +635,10 @@ export function OperationsIncidentDetailPage() {
       </div>
 
       {/* Inspections */}
-      <div className="rounded-lg border border-slate-200 bg-white p-5 space-y-3">
+      <div className="rounded-lg border border-line bg-white p-5 space-y-3">
         <div className="flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-[#0F2537]">Field Inspection Records ({inspections.length})</h2>
-          <Link to="/operations/assignments" className="text-xs font-medium text-[#0F766E] hover:underline">
+          <h2 className="text-sm font-semibold text-navy-950">Field Inspection Records ({inspections.length})</h2>
+          <Link to="/operations/assignments" className="text-xs font-medium text-teal-brand-dark hover:underline">
             Log / Verify Inspections
           </Link>
         </div>
@@ -646,9 +647,9 @@ export function OperationsIncidentDetailPage() {
         ) : (
           <div className="space-y-3">
             {inspections.map((ins) => (
-              <div key={ins.id} className="rounded-md border border-slate-200 bg-slate-50 p-3.5 text-xs space-y-1">
+              <div key={ins.id} className="rounded-md border border-line bg-slate-50 p-3.5 text-xs space-y-1">
                 <div className="flex flex-wrap justify-between gap-2">
-                  <span className="font-semibold text-[#0F2537]">
+                  <span className="font-semibold text-navy-950">
                     {ins.id} — {ins.officerName} ({ins.verifiedStatus.replace(/_/g, ' ')})
                   </span>
                   <span className={ins.departmentVerified ? 'text-emerald-700 font-medium' : 'text-amber-700 font-medium'}>
@@ -790,7 +791,7 @@ export function OperationsAssignmentsPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-xl font-semibold text-[#0F2537]">Field Inspections & Department Desk</h1>
+        <h1 className="scip-page-title">Field Inspections & Department Desk</h1>
         <p className="text-xs text-slate-500 mt-0.5">
           Structured site verification checklists logged by Field Officers and signed off by Department Desk Officers.
         </p>
@@ -804,10 +805,10 @@ export function OperationsAssignmentsPage() {
       )}
 
       {canLogInspection && incidents.length > 0 && (
-        <form noValidate onSubmit={submitInspection} className="rounded-lg border border-slate-200 bg-white p-5 space-y-4">
+        <form noValidate onSubmit={submitInspection} className="rounded-lg border border-line bg-white p-5 space-y-4">
           <div className="flex items-center gap-2">
-            <ClipboardCheck className="w-4 h-4 text-[#0F766E]" />
-            <h2 className="text-sm font-semibold text-[#0F2537]">Submit Field Inspection Checklist</h2>
+            <ClipboardCheck className="w-4 h-4 text-teal-brand-dark" />
+            <h2 className="text-sm font-semibold text-navy-950">Submit Field Inspection Checklist</h2>
           </div>
 
           <div className="grid sm:grid-cols-2 gap-3">
@@ -851,7 +852,7 @@ export function OperationsAssignmentsPage() {
                 ['utilityImpactVerified', 'Water / power / drain utility impact checked'],
               ] as const
             ).map(([key, label]) => (
-              <label key={key} className="flex items-center gap-2 rounded border border-slate-200 px-3 py-2 cursor-pointer">
+              <label key={key} className="flex items-center gap-2 rounded border border-line px-3 py-2 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={checklist[key]}
@@ -911,7 +912,7 @@ export function OperationsAssignmentsPage() {
           <button
             type="submit"
             disabled={submittingInspection}
-            className="rounded-lg bg-[#0F766E] px-4 py-2 text-xs font-medium text-white hover:bg-[#0D655E] disabled:opacity-50"
+            className="rounded-lg bg-gradient-to-b from-teal-brand to-teal-brand-dark px-4 py-2 text-xs font-medium text-white hover:brightness-105 disabled:opacity-50"
           >
             {submittingInspection ? 'Submitting…' : 'Log Field Inspection'}
           </button>
@@ -925,7 +926,7 @@ export function OperationsAssignmentsPage() {
       ) : (
         <div className="space-y-3">
           {inspections.map((ins) => (
-            <div key={ins.id} className="rounded-lg border border-slate-200 bg-white p-4 space-y-2">
+            <div key={ins.id} className="rounded-lg border border-line bg-white p-4 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="text-xs font-mono text-slate-500">
                   {ins.id} • Incident {ins.incidentId} • Officer {ins.officerName}
@@ -964,7 +965,7 @@ export function OperationsAssignmentsPage() {
                         <button
                           type="submit"
                           disabled={verifyingInspection}
-                          className="rounded-lg bg-[#0F2537] px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50"
+                          className="rounded-lg bg-gradient-to-b from-navy-800 to-navy-950 px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50"
                         >
                           {verifyingInspection ? 'Signing Off…' : 'Confirm Sign-Off'}
                         </button>
@@ -989,7 +990,7 @@ export function OperationsAssignmentsPage() {
                         setVerifyTargetId(ins.id);
                         setVerifyRemarks('Confirmed site checklist and authorized crew allocation.');
                       }}
-                      className="rounded-md border border-slate-300 px-3 py-1.5 text-xs font-medium text-[#0F2537] hover:bg-slate-50"
+                      className="rounded-md border border-slate-300 px-3 py-1.5 text-xs font-medium text-navy-950 hover:bg-slate-50"
                     >
                       Verify at Department Desk
                     </button>
@@ -1067,7 +1068,7 @@ export function OperationsAnalyticsPage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold text-[#0F2537]">Analytics & Model Evaluation</h1>
+          <h1 className="scip-page-title">Analytics & Model Evaluation</h1>
           <p className="text-xs text-slate-500 mt-0.5">
             Live database metrics and deterministic TF-IDF classifier self-evaluation.
           </p>
@@ -1077,7 +1078,7 @@ export function OperationsAnalyticsPage() {
             type="button"
             disabled={exporting}
             onClick={() => void handleCsvDownload()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-[#0F2537] hover:bg-slate-50 disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-navy-950 hover:bg-slate-50 disabled:opacity-50"
           >
             <Download className="w-3.5 h-3.5" />
             {exporting ? 'Exporting…' : 'Export Scoped CSV'}
@@ -1090,21 +1091,21 @@ export function OperationsAnalyticsPage() {
       <DepartmentPerformanceDashboard />
 
       <div className="grid lg:grid-cols-2 gap-6">
-        <div className="rounded-lg border border-slate-200 bg-white p-5 space-y-3">
+        <div className="rounded-lg border border-line bg-white p-5 space-y-3">
           <div className="flex items-center gap-2">
-            <FileSpreadsheet className="w-4 h-4 text-[#0F766E]" />
-            <h2 className="text-sm font-semibold text-[#0F2537]">Observations by Category</h2>
+            <FileSpreadsheet className="w-4 h-4 text-teal-brand-dark" />
+            <h2 className="text-sm font-semibold text-navy-950">Observations by Category</h2>
           </div>
           <div className="space-y-2.5">
             {data.categoryBreakdown.map((item) => (
               <div key={item.code} className="space-y-1">
                 <div className="flex justify-between text-xs">
                   <span className="text-slate-700">{item.category}</span>
-                  <span className="font-medium text-[#0F2537] tabular-nums">{item.count}</span>
+                  <span className="font-medium text-navy-950 tabular-nums">{item.count}</span>
                 </div>
                 <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
                   <div
-                    className="h-full bg-[#0F2537]"
+                    className="h-full bg-gradient-to-b from-navy-800 to-navy-950"
                     style={{ width: `${Math.round((item.count / maxCat) * 100)}%` }}
                   />
                 </div>
@@ -1113,29 +1114,29 @@ export function OperationsAnalyticsPage() {
           </div>
         </div>
 
-        <div className="rounded-lg border border-slate-200 bg-white p-5 space-y-4">
-          <h2 className="text-sm font-semibold text-[#0F2537]">Geographic Integrity & Quality</h2>
+        <div className="rounded-lg border border-line bg-white p-5 space-y-4">
+          <h2 className="text-sm font-semibold text-navy-950">Geographic Integrity & Quality</h2>
           <div className="grid grid-cols-2 gap-3 text-xs">
-            <div className="rounded border border-slate-200 p-3">
-              <div className="text-lg font-semibold text-[#0F2537] tabular-nums">
+            <div className="rounded border border-line p-3">
+              <div className="text-lg font-semibold text-navy-950 tabular-nums">
                 {data.dataQuality.gpsVerifiedCount}
               </div>
               <div className="text-slate-500">GPS Verified</div>
             </div>
-            <div className="rounded border border-slate-200 p-3">
-              <div className="text-lg font-semibold text-[#0F2537] tabular-nums">
+            <div className="rounded border border-line p-3">
+              <div className="text-lg font-semibold text-navy-950 tabular-nums">
                 {data.dataQuality.manualMapCount}
               </div>
               <div className="text-slate-500">Manual Map Pins</div>
             </div>
-            <div className="rounded border border-slate-200 p-3">
-              <div className="text-lg font-semibold text-[#0F2537] tabular-nums">
+            <div className="rounded border border-line p-3">
+              <div className="text-lg font-semibold text-navy-950 tabular-nums">
                 {data.dataQuality.presetOrPartialCount}
               </div>
               <div className="text-slate-500">Preset / Unverified</div>
             </div>
-            <div className="rounded border border-slate-200 p-3">
-              <div className="text-lg font-semibold text-[#0F766E] tabular-nums">
+            <div className="rounded border border-line p-3">
+              <div className="text-lg font-semibold text-teal-brand-dark tabular-nums">
                 {Math.round(data.dataQuality.avgGeographicConfidence * 100)}%
               </div>
               <div className="text-slate-500">Mean Geo Confidence</div>
@@ -1143,7 +1144,7 @@ export function OperationsAnalyticsPage() {
           </div>
 
           <div className="border-t border-slate-100 pt-3 space-y-2">
-            <h3 className="text-xs font-semibold text-[#0F2537]">
+            <h3 className="text-xs font-semibold text-navy-950">
               TF-IDF Classifier Metrics ({data.modelMetrics.sampleCount} reports evaluated)
             </h3>
             <div className="grid grid-cols-4 gap-2 text-center text-xs">
@@ -1153,8 +1154,8 @@ export function OperationsAnalyticsPage() {
                 ['Recall', data.modelMetrics.recall],
                 ['Macro F1', data.modelMetrics.f1Score],
               ].map(([label, val]) => (
-                <div key={String(label)} className="rounded bg-slate-50 border border-slate-200 p-2">
-                  <div className="font-semibold text-[#0F2537] tabular-nums">{Math.round(Number(val) * 100)}%</div>
+                <div key={String(label)} className="rounded bg-slate-50 border border-line p-2">
+                  <div className="font-semibold text-navy-950 tabular-nums">{Math.round(Number(val) * 100)}%</div>
                   <div className="text-[11px] text-slate-500">{label}</div>
                 </div>
               ))}

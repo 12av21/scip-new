@@ -278,8 +278,8 @@ export function AssistantPage() {
     <div className="space-y-6" data-testid="assistant-page">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold text-[#0F2537] flex items-center gap-2">
-            <Bot className="w-5 h-5 text-[#0F766E]" /> SCIP Assistant
+          <h1 className="text-xl font-semibold text-navy-950 flex items-center gap-2">
+            <Bot className="w-5 h-5 text-teal-brand-dark" /> SCIP Assistant
           </h1>
           <p className="text-xs text-slate-500 mt-0.5 max-w-2xl">
             Role-aware answers grounded in live SCIP records. AI suggestions are not official decisions — officers review and approve every citizen response.
@@ -288,7 +288,7 @@ export function AssistantPage() {
         <button
           type="button"
           onClick={() => void startNew()}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F2537] px-3 py-2 text-xs font-medium text-white hover:bg-[#193A56]"
+          className="inline-flex items-center gap-1.5 rounded-lg bg-gradient-to-b from-navy-800 to-navy-950 px-3 py-2 text-xs font-medium text-white hover:from-navy-700 hover:to-navy-900"
         >
           <Plus className="w-3.5 h-3.5" /> New conversation
         </button>
@@ -297,7 +297,7 @@ export function AssistantPage() {
       {error && <ErrorAlert message={error} onRetry={() => void loadConversations()} />}
 
       <div className="grid lg:grid-cols-4 gap-4 items-start">
-        <aside className="rounded-lg border border-slate-200 bg-white p-3 space-y-2 lg:sticky lg:top-4">
+        <aside className="rounded-lg border border-line bg-white p-3 space-y-2 lg:sticky lg:top-4">
           <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Conversations</div>
           {loadingChat ? (
             <div className="text-xs text-slate-500">Loading conversations…</div>
@@ -310,7 +310,7 @@ export function AssistantPage() {
                   key={c.id}
                   type="button"
                   onClick={() => setActiveId(c.id)}
-                  className={`w-full text-left rounded-md px-2.5 py-2 text-xs ${c.id === activeId ? 'bg-[#0F2537] text-white' : 'text-slate-700 hover:bg-slate-50'}`}
+                  className={`w-full text-left rounded-md px-2.5 py-2 text-xs ${c.id === activeId ? 'bg-gradient-to-b from-navy-800 to-navy-950 text-white' : 'text-slate-700 hover:bg-slate-50'}`}
                 >
                   <span className="flex items-center gap-1.5 truncate">
                     <MessageSquare className="w-3.5 h-3.5 shrink-0" />
@@ -342,7 +342,7 @@ export function AssistantPage() {
           </div>
         </aside>
 
-        <section className="lg:col-span-3 rounded-lg border border-slate-200 bg-white flex flex-col min-h-[480px]">
+        <section className="lg:col-span-3 rounded-lg border border-line bg-white flex flex-col min-h-[480px]">
           <div className="flex-1 p-4 space-y-4 overflow-y-auto" data-testid="chat-history">
             {messages.length === 0 && !loadingChat && (
               <div className="space-y-3">
@@ -383,7 +383,7 @@ export function AssistantPage() {
                             }
                           })();
                         }}
-                        className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-slate-700 hover:bg-teal-50 disabled:opacity-50"
+                        className="rounded-full border border-line bg-slate-50 px-3 py-1.5 text-xs text-slate-700 hover:bg-teal-50 disabled:opacity-50"
                       >
                         {q}
                       </button>
@@ -395,18 +395,18 @@ export function AssistantPage() {
             {messages.map((m) =>
               m.role === 'user' ? (
                 <div key={m.id} className="flex justify-end">
-                  <div className="max-w-[85%] rounded-lg rounded-br-sm bg-[#0F2537] text-white px-3.5 py-2.5">
-                    <div className="flex items-center gap-1.5 text-[10px] opacity-70 mb-1">
+                  <div className="max-w-[85%] rounded-2xl rounded-br-md bg-gradient-to-b from-navy-800 to-navy-950 px-4 py-3 text-white shadow-card">
+                    <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wide opacity-70 mb-1.5">
                       <User className="w-3 h-3" /> You
                     </div>
-                    <p className="text-sm whitespace-pre-wrap">{m.content}</p>
+                    <p className="text-sm leading-relaxed whitespace-pre-wrap">{m.content}</p>
                   </div>
                 </div>
               ) : (
                 <div key={m.id} className="flex justify-start">
-                  <div className="max-w-[90%] rounded-lg rounded-bl-sm border border-slate-200 bg-slate-50 px-3.5 py-2.5 space-y-1">
-                    <div className="flex items-center gap-1.5 text-[10px] font-medium text-slate-500">
-                      <Bot className="w-3 h-3 text-[#0F766E]" /> SCIP Assistant · AI suggestion, not an official decision
+                  <div className="max-w-[92%] rounded-2xl rounded-bl-md border border-line bg-surface px-4 py-3 space-y-1.5 shadow-card">
+                    <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wide text-slate-brand">
+                      <Bot className="w-3 h-3 text-teal-brand-dark" /> SCIP Assistant · AI suggestion, not an official decision
                     </div>
                     <AssistantMessageBody message={m} />
                   </div>
@@ -427,7 +427,7 @@ export function AssistantPage() {
                   key={q}
                   type="button"
                   onClick={() => setDraftText(q)}
-                  className="rounded-full border border-slate-200 px-2.5 py-1 text-[11px] text-slate-600 hover:bg-slate-50"
+                  className="rounded-full border border-line px-2.5 py-1 text-[11px] text-slate-600 hover:bg-slate-50"
                 >
                   {q}
                 </button>
@@ -435,7 +435,7 @@ export function AssistantPage() {
             </div>
           )}
 
-          <form noValidate onSubmit={(e) => void send(e)} className="border-t border-slate-200 p-3 space-y-1">
+          <form noValidate onSubmit={(e) => void send(e)} className="border-t border-line p-3 space-y-1">
             <div className="flex gap-2">
               <input
                 aria-label="Ask the SCIP Assistant"
@@ -446,12 +446,12 @@ export function AssistantPage() {
                   if (draft.trim()) setChatFieldError(validatePromptQuery(draft, 2, 1000));
                 }}
                 placeholder="Ask about a report, priority, department, hotspot…"
-                className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm min-w-0"
+                className="scip-input min-w-0 flex-1"
               />
               <button
                 type="submit"
                 disabled={sending}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F766E] px-3.5 py-2 text-sm font-medium text-white hover:bg-[#0D655E] disabled:opacity-50 shrink-0"
+                className="scip-btn-teal shrink-0 disabled:opacity-50"
               >
                 <Send className="w-4 h-4" />
                 <span className="hidden sm:inline">{sending ? 'Asking…' : 'Ask'}</span>
@@ -463,10 +463,10 @@ export function AssistantPage() {
       </div>
 
       {/* Officer assistant / citizen approved responses */}
-      <section className="rounded-lg border border-slate-200 bg-white p-4 space-y-4" data-testid="officer-assistant-panel">
+      <section className="rounded-lg border border-line bg-white p-4 space-y-4" data-testid="officer-assistant-panel">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold text-[#0F2537] flex items-center gap-2">
-            <ClipboardList className="w-4 h-4 text-[#0F766E]" />
+          <h2 className="text-sm font-semibold text-navy-950 flex items-center gap-2">
+            <ClipboardList className="w-4 h-4 text-teal-brand-dark" />
             {isStaff ? 'Officer Response Assistant' : 'Approved responses & report help'}
           </h2>
           <button
@@ -485,13 +485,13 @@ export function AssistantPage() {
         {isStaff && summary && (
           <div className="grid md:grid-cols-2 gap-4 text-xs">
             <div className="space-y-2">
-              <div className="font-semibold text-[#0F2537]">Report summary</div>
+              <div className="font-semibold text-navy-950">Report summary</div>
               <p className="text-slate-700">
                 <strong>{String(summary.summary.title ?? '')}</strong> — {String(summary.summary.status ?? '')} · {String(summary.summary.category ?? '')} ·{' '}
                 {String(summary.summary.locationName ?? '')}
               </p>
               {summary.suggestedDepartmentAction && <p className="text-slate-700">{summary.suggestedDepartmentAction}</p>}
-              <div className="font-semibold text-[#0F2537] pt-1">Why this priority?</div>
+              <div className="font-semibold text-navy-950 pt-1">Why this priority?</div>
               <ul className="list-disc pl-4 text-slate-700 space-y-0.5">
                 {summary.priorityExplanation.map((line, i) => (
                   <li key={`${line}-${i}`}>{line}</li>
@@ -499,7 +499,7 @@ export function AssistantPage() {
               </ul>
               {summary.similarReports.length > 0 && (
                 <>
-                  <div className="font-semibold text-[#0F2537] pt-1">Similar / duplicate evidence</div>
+                  <div className="font-semibold text-navy-950 pt-1">Similar / duplicate evidence</div>
                   <ul className="list-disc pl-4 text-slate-700 space-y-0.5">
                     {summary.similarReports.map((s, i) => {
                       const row = s as Record<string, unknown>;
@@ -514,7 +514,7 @@ export function AssistantPage() {
               )}
             </div>
             <div className="space-y-2">
-              <div className="font-semibold text-[#0F2537]">Suggested investigation steps</div>
+              <div className="font-semibold text-navy-950">Suggested investigation steps</div>
               <ul className="list-disc pl-4 text-slate-700 space-y-0.5">
                 {summary.suggestedInvestigationSteps.map((s, i) => (
                   <li key={`${s}-${i}`}>{s}</li>
@@ -542,7 +542,7 @@ export function AssistantPage() {
         {isStaff && selectedReportId && (
           <div className="border-t border-slate-100 pt-3 space-y-3">
             <div className="flex flex-wrap items-center gap-2 text-xs">
-              <span className="font-semibold text-[#0F2537]">Citizen response draft</span>
+              <span className="font-semibold text-navy-950">Citizen response draft</span>
               <span className="text-slate-400">AI drafts are suggestions — a reviewer must approve before the citizen sees anything.</span>
             </div>
             <textarea
@@ -592,7 +592,7 @@ export function AssistantPage() {
                     setDraftFieldError(null);
                   })
                 }
-                className="rounded-md bg-[#0F2537] px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50"
+                className="rounded-md bg-gradient-to-b from-navy-800 to-navy-950 px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50"
               >
                 Create AI draft
               </button>
@@ -631,7 +631,7 @@ export function AssistantPage() {
                     setOfficialResponses(o);
                   })
                 }
-                className="inline-flex items-center gap-1 rounded-md bg-[#0F766E] px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50"
+                className="inline-flex items-center gap-1 rounded-md bg-gradient-to-b from-teal-brand to-teal-brand-dark px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50"
               >
                 <CheckCircle2 className="w-3.5 h-3.5" /> Approve &amp; send to citizen
               </button>
@@ -661,7 +661,7 @@ export function AssistantPage() {
 
         {officialResponses.length > 0 && (
           <div className="border-t border-slate-100 pt-3 space-y-2">
-            <div className="text-xs font-semibold text-[#0F2537]">Official (approved) responses</div>
+            <div className="text-xs font-semibold text-navy-950">Official (approved) responses</div>
             {officialResponses.map((r) => (
               <div key={r.id} className="rounded-md border border-teal-100 bg-teal-50/60 px-3 py-2 text-xs text-slate-700">
                 <div className="font-medium text-teal-900">{r.id} · approved {r.approvedAt}</div>

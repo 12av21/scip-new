@@ -191,8 +191,9 @@ export function CitizenReportsPage() {
   return (
     <div className="space-y-5">
       <div>
-        <h1 className="text-xl font-semibold text-[#0F2537]">My Submitted Reports</h1>
-        <p className="text-xs text-slate-500">Track status timelines, edit active submissions, review scheme guidance, and withdraw drafts.</p>
+        <p className="scip-eyebrow">Citizen reports</p>
+        <h1 className="scip-page-title mt-1.5">My Submitted Reports</h1>
+        <p className="scip-page-subtitle">Track status timelines, edit active submissions, review scheme guidance, and withdraw drafts.</p>
       </div>
 
       {error && <ErrorAlert message={error} onRetry={() => void loadList()} />}
@@ -208,22 +209,22 @@ export function CitizenReportsPage() {
       ) : (
         <div className="grid lg:grid-cols-12 gap-5 items-start">
           {/* Master List */}
-          <div className="lg:col-span-5 divide-y divide-slate-200 rounded-lg border border-slate-200 bg-white">
+          <div className="scip-card divide-y divide-line overflow-hidden lg:col-span-5 lg:sticky lg:top-24">
             {reports.map((r) => (
               <button
                 key={r.id}
                 type="button"
                 onClick={() => void loadDetail(r.id)}
-                className={`w-full text-left p-4 transition-colors hover:bg-slate-50 ${
-                  selected?.report.id === r.id ? 'bg-slate-50 border-l-2 border-l-[#0F766E]' : ''
+                className={`w-full text-left p-4 transition-colors hover:bg-surface sm:px-5 ${
+                  selected?.report.id === r.id ? 'border-l-[3px] border-l-teal-brand bg-teal-brand/[0.05]' : 'border-l-[3px] border-l-transparent'
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-mono text-slate-500">{r.id}</span>
+                  <span className="text-xs font-mono font-semibold text-slate-brand">{r.id}</span>
                   <StatusBadge status={r.status} />
                 </div>
-                <div className="text-sm font-medium text-[#0F2537] mt-1">{r.title}</div>
-                <div className="text-xs text-slate-500 mt-1">{r.category} • {r.locationName}</div>
+                <div className="text-sm font-bold text-navy-950 mt-1.5">{r.title}</div>
+                <div className="text-xs text-slate-brand mt-1">{r.category} • {r.locationName}</div>
               </button>
             ))}
           </div>
@@ -231,13 +232,13 @@ export function CitizenReportsPage() {
           {/* Detail Panel */}
           <div className="lg:col-span-7">
             {loadingDetail ? (
-              <div className="rounded-lg border border-slate-200 bg-white p-6 text-xs text-slate-500">Loading dossier…</div>
+              <div className="scip-card p-6 text-sm text-slate-brand">Loading dossier…</div>
             ) : selected?.report ? (
-              <div className="rounded-lg border border-slate-200 bg-white p-5 space-y-5">
+              <div className="scip-card space-y-5 p-6">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div>
                     <div className="text-xs font-mono text-slate-500">{selected.report.id}</div>
-                    <h2 className="text-base font-semibold text-[#0F2537] mt-0.5">{selected.report.title}</h2>
+                    <h2 className="text-base font-semibold text-navy-950 mt-0.5">{selected.report.title}</h2>
                     <div className="text-xs text-slate-500 mt-1">
                       {selected.report.category} • {selected.report.locationName} • Filed {new Date(selected.report.createdAt).toLocaleString()}
                     </div>
@@ -250,7 +251,7 @@ export function CitizenReportsPage() {
 
                 {editing ? (
                   <form noValidate onSubmit={handleSaveEdit} className="rounded-md border border-slate-200 bg-slate-50 p-4 space-y-3">
-                    <div className="text-xs font-semibold text-[#0F2537]">Edit Grievance Details</div>
+                    <div className="text-xs font-semibold text-navy-950">Edit Grievance Details</div>
                     <div>
                       <label htmlFor="edit-report-title" className="block text-xs font-medium text-slate-700 mb-1">Title</label>
                       <input
@@ -268,7 +269,7 @@ export function CitizenReportsPage() {
                             return next;
                           })
                         }
-                        className="w-full rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                        className="scip-input text-xs"
                       />
                       <FieldError message={editErrors.title} />
                     </div>
@@ -289,7 +290,7 @@ export function CitizenReportsPage() {
                             return next;
                           })
                         }
-                        className="w-full rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                        className="scip-input text-xs"
                       />
                       <FieldError message={editErrors.description} />
                     </div>
@@ -300,7 +301,7 @@ export function CitizenReportsPage() {
                           id="edit-report-cat"
                           value={editCategory}
                           onChange={(e) => setEditCategory(e.target.value as ReportCategory)}
-                          className="w-full rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                          className="scip-input text-xs"
                         >
                           {REPORT_CATEGORIES.map((c) => (
                             <option key={c} value={c}>{c}</option>
@@ -313,7 +314,7 @@ export function CitizenReportsPage() {
                           id="edit-report-urg"
                           value={editUrgency}
                           onChange={(e) => setEditUrgency(e.target.value as UrgencyLevel)}
-                          className="w-full rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                          className="scip-input text-xs"
                         >
                           <option value="low">Low</option>
                           <option value="medium">Medium</option>
@@ -339,7 +340,7 @@ export function CitizenReportsPage() {
                               return next;
                             })
                           }
-                          className="w-full rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                          className="scip-input text-xs"
                         />
                         <FieldError message={editErrors.locationName} />
                       </div>
@@ -360,7 +361,7 @@ export function CitizenReportsPage() {
                               return next;
                             })
                           }
-                          className="w-full rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                          className="scip-input text-xs"
                         />
                         <FieldError message={editErrors.pinCode} />
                       </div>
@@ -374,7 +375,7 @@ export function CitizenReportsPage() {
                           step="any"
                           value={editLat}
                           onChange={(e) => setEditLat(e.target.value)}
-                          className="w-full rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                          className="scip-input text-xs"
                         />
                         <FieldError message={editErrors.latitude} />
                       </div>
@@ -386,7 +387,7 @@ export function CitizenReportsPage() {
                           step="any"
                           value={editLng}
                           onChange={(e) => setEditLng(e.target.value)}
-                          className="w-full rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                          className="scip-input text-xs"
                         />
                         <FieldError message={editErrors.longitude} />
                       </div>
@@ -403,7 +404,7 @@ export function CitizenReportsPage() {
                       <button
                         type="submit"
                         disabled={editSaving}
-                        className="rounded-md bg-[#0F766E] px-4 py-1.5 text-xs font-medium text-white hover:bg-[#0D655E] disabled:opacity-50"
+                        className="rounded-md bg-gradient-to-b from-teal-brand to-teal-brand-dark px-4 py-1.5 text-xs font-medium text-white hover:brightness-105 disabled:opacity-50"
                       >
                         {editSaving ? 'Saving…' : 'Save Changes'}
                       </button>
@@ -429,13 +430,13 @@ export function CitizenReportsPage() {
                 )}
 
                 <div className="pt-2 border-t border-slate-200">
-                  <div className="text-xs font-medium text-[#0F2537] mb-2">Five-Stage Progress</div>
+                  <div className="text-xs font-medium text-navy-950 mb-2">Five-Stage Progress</div>
                   <FiveStageTimeline status={selected.report.status} />
                 </div>
 
                 <div className="rounded-md border border-slate-200 bg-slate-50 p-4 space-y-2 text-xs">
                   <div className="flex items-center justify-between">
-                    <span className="font-semibold text-[#0F2537]">AI Explanation ({selected.analysis.modelUsed})</span>
+                    <span className="font-semibold text-navy-950">AI Explanation ({selected.analysis.modelUsed})</span>
                     <PriorityBadge priority={selected.riskScore.priority} />
                   </div>
                   <p className="text-slate-700">{selected.riskScore.explanation}</p>
@@ -448,7 +449,7 @@ export function CitizenReportsPage() {
                 </div>
 
                 <div className="text-xs space-y-1.5 border-t border-slate-200 pt-3">
-                  <div className="font-semibold text-[#0F2537]">Civic Intelligence & Escalation</div>
+                  <div className="font-semibold text-navy-950">Civic Intelligence & Escalation</div>
                   <div className="text-slate-600">
                     Authority: {selected.civicIntelligence.ulbType} • Primary Contact: {selected.civicIntelligence.recommendedAuthority}
                   </div>
@@ -465,7 +466,7 @@ export function CitizenReportsPage() {
                       <button
                         type="button"
                         onClick={() => startEditing(selected.report)}
-                        className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-[#0F2537] hover:bg-slate-50"
+                        className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-navy-950 hover:bg-slate-50"
                       >
                         <Pencil className="w-3.5 h-3.5" />
                         Edit Report

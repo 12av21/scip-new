@@ -71,17 +71,17 @@ export function DepartmentPerformanceDashboard() {
 
   return (
     <section className="space-y-4" data-testid="department-performance">
-      <div className="flex flex-wrap items-end gap-3 rounded-lg border border-slate-200 bg-white p-4">
+      <div className="scip-card flex flex-wrap items-end gap-3 p-4 sm:p-5">
         <label className="flex flex-col gap-1 text-[11px] font-medium text-slate-600" htmlFor="department-days">
           Date range
-          <select id="department-days" value={days} onChange={(e) => setDays(Number(e.target.value))} className="rounded-md border border-slate-300 px-2 py-1.5 text-xs">
+          <select id="department-days" value={days} onChange={(e) => setDays(Number(e.target.value))} className="scip-input w-auto text-xs">
             {DAY_OPTIONS.map((value) => <option key={value} value={value}>Last {value} days</option>)}
           </select>
         </label>
         {user?.role !== 'dept_officer' && (
           <label className="flex flex-col gap-1 text-[11px] font-medium text-slate-600" htmlFor="department-filter">
             Department
-            <select id="department-filter" value={departmentId} onChange={(e) => setDepartmentId(e.target.value)} className="rounded-md border border-slate-300 px-2 py-1.5 text-xs">
+            <select id="department-filter" value={departmentId} onChange={(e) => setDepartmentId(e.target.value)} className="scip-input w-auto text-xs">
               <option value="">All authorized departments</option>
               {data.departments.map((row) => <option key={row.department.id} value={row.department.id}>{row.department.name}</option>)}
             </select>
@@ -89,14 +89,14 @@ export function DepartmentPerformanceDashboard() {
         )}
         <label className="flex flex-col gap-1 text-[11px] font-medium text-slate-600" htmlFor="department-category">
           Category
-          <select id="department-category" value={category} onChange={(e) => setCategory(e.target.value)} className="rounded-md border border-slate-300 px-2 py-1.5 text-xs">
+          <select id="department-category" value={category} onChange={(e) => setCategory(e.target.value)} className="scip-input w-auto text-xs">
             <option value="">All categories</option>
             {['Water & Drainage','Roads & Traffic','Public Sanitation','Power & Lighting','Parks & Environment','Structural Safety','Public Health','Noise & Disturbance'].map((value) => <option key={value} value={value}>{value}</option>)}
           </select>
         </label>
         <label className="flex flex-col gap-1 text-[11px] font-medium text-slate-600" htmlFor="department-status">
           Report status
-          <select id="department-status" value={status} onChange={(e) => setStatus(e.target.value)} className="rounded-md border border-slate-300 px-2 py-1.5 text-xs">
+          <select id="department-status" value={status} onChange={(e) => setStatus(e.target.value)} className="scip-input w-auto text-xs">
             <option value="">All statuses</option>
             {['submitted','processing','analyzed','linked','under_review','assigned','resolved','closed'].map((value) => <option key={value} value={value}>{value}</option>)}
           </select>
@@ -112,34 +112,34 @@ export function DepartmentPerformanceDashboard() {
 
       <div className="grid gap-4 lg:grid-cols-2">
         {data.departments.map((row) => (
-          <article key={row.department.id} data-testid="department-performance-row" className="rounded-lg border border-slate-200 bg-white p-4 space-y-4">
+          <article key={row.department.id} data-testid="department-performance-row" className="scip-card-hover space-y-4 p-5">
             <div className="flex items-start justify-between gap-3">
-              <div><h3 className="text-sm font-semibold text-[#0F2537]">{row.department.name}</h3><p className="text-[11px] text-slate-500">{row.department.id}</p></div>
+              <div><h3 className="text-sm font-semibold text-navy-950">{row.department.name}</h3><p className="text-[11px] text-slate-500">{row.department.id}</p></div>
               {row.totals.reports < 5 && <span className="rounded border border-amber-200 bg-amber-50 px-2 py-1 text-[10px] font-medium text-amber-800">Insufficient sample</span>}
             </div>
             <div className="space-y-2">
               <div className="flex justify-between text-xs"><span>Attributed report volume</span><strong>{row.totals.reports}</strong></div>
-              <div className="h-2 overflow-hidden rounded-full bg-slate-100"><div className="h-full bg-[#0F2537]" style={{ width: `${Math.round((row.totals.reports / maxReportVolume) * 100)}%` }} /></div>
+              <div className="h-2 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-gradient-to-r from-navy-950 to-teal-brand" style={{ width: `${Math.round((row.totals.reports / maxReportVolume) * 100)}%` }} /></div>
               <div className="grid grid-cols-2 gap-2 text-xs">
-                <div className="rounded border border-slate-200 p-2"><strong>{row.totals.unattributedReports}</strong><div className="text-slate-500">Unattributed reports</div></div>
-                <div className="rounded border border-slate-200 p-2"><strong>{row.totals.incidentsAssignedToDepartment}</strong><div className="text-slate-500">Assigned workload</div></div>
+                <div className="rounded border border-line p-2"><strong>{row.totals.unattributedReports}</strong><div className="text-slate-500">Unattributed reports</div></div>
+                <div className="rounded border border-line p-2"><strong>{row.totals.incidentsAssignedToDepartment}</strong><div className="text-slate-500">Assigned workload</div></div>
               </div>
             </div>
 
             <div className="grid grid-cols-2 gap-3 text-xs">
-              <div><div className="font-semibold text-[#0F2537]">Report status</div>{row.statusBreakdown.map((item) => <div key={item.status} className="flex justify-between text-slate-600"><span>{item.status}</span><span>{item.count}</span></div>)}</div>
-              <div><div className="font-semibold text-[#0F2537]">Incident status</div>{row.incidentStatusBreakdown.map((item) => <div key={item.status} className="flex justify-between text-slate-600"><span>{item.status}</span><span>{item.count}</span></div>)}</div>
+              <div><div className="font-semibold text-navy-950">Report status</div>{row.statusBreakdown.map((item) => <div key={item.status} className="flex justify-between text-slate-600"><span>{item.status}</span><span>{item.count}</span></div>)}</div>
+              <div><div className="font-semibold text-navy-950">Incident status</div>{row.incidentStatusBreakdown.map((item) => <div key={item.status} className="flex justify-between text-slate-600"><span>{item.status}</span><span>{item.count}</span></div>)}</div>
             </div>
 
             <div className="grid grid-cols-2 gap-2 text-xs">
-              <div className="rounded border border-slate-200 p-2">
-                <div className="font-semibold text-[#0F2537]">First human response</div>
+              <div className="rounded border border-line p-2">
+                <div className="font-semibold text-navy-950">First human response</div>
                 <div>Eligible: {row.response.firstResponseEligible}</div>
                   <div>Median: {row.response.medianFirstResponseHours === null ? 'Unavailable' : `${row.response.medianFirstResponseHours.toFixed(1)}h`}</div>
                 <div>Average: {row.response.averageFirstResponseHours === null ? 'Unavailable' : `${row.response.averageFirstResponseHours.toFixed(1)}h`}</div>
               </div>
-              <div className="rounded border border-slate-200 p-2">
-                <div className="font-semibold text-[#0F2537]">Resolution</div>
+              <div className="rounded border border-line p-2">
+                <div className="font-semibold text-navy-950">Resolution</div>
                 <div>Report/incident eligible: {row.resolution.eligible}</div>
                 <div>Average: {row.resolution.averageResolutionHours === null ? 'Unavailable' : `${row.resolution.averageResolutionHours.toFixed(1)}h`}</div>
                 <div>Incident resolved: {row.totals.completedReports}</div>

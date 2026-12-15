@@ -336,21 +336,23 @@ export function NewReportWizardPage() {
   return (
     <div className="max-w-3xl space-y-6">
       <div>
-        <h1 className="text-xl font-semibold text-[#0F2537]">Report a Community Issue</h1>
-        <p className="text-xs text-slate-500 mt-0.5">Step {step} of 4 • Missing GPS never reduces triage priority.</p>
+        <p className="scip-eyebrow">New report</p>
+        <h1 className="scip-page-title mt-1.5">Report a Community Issue</h1>
+        <p className="scip-page-subtitle">Step {step} of 4 • Missing GPS never reduces triage priority.</p>
       </div>
 
       {/* Stepper */}
-      <div className="grid grid-cols-4 gap-2 text-xs">
+      <div className="grid grid-cols-4 gap-2 text-xs" aria-label="Report progress">
         {['1. Details', '2. Location', '3. Evidence', '4. Review'].map((label, idx) => (
           <div
             key={label}
-            className={`rounded-md border px-2.5 py-2 font-medium ${
+            aria-current={step === idx + 1 ? 'step' : undefined}
+            className={`rounded-xl border px-2.5 py-2.5 text-center font-bold shadow-card transition sm:text-left sm:px-3.5 ${
               step === idx + 1
-                ? 'border-[#0F2537] bg-[#0F2537] text-white'
+                ? 'border-navy-950 bg-gradient-to-b from-navy-800 to-navy-950 text-white'
                 : step > idx + 1
-                  ? 'border-teal-200 bg-teal-50 text-[#0F766E]'
-                  : 'border-slate-200 bg-white text-slate-500'
+                  ? 'border-teal-brand/30 bg-teal-brand/[0.08] text-teal-brand-dark'
+                  : 'border-line bg-white text-slate-400'
             }`}
           >
             {label}
@@ -360,11 +362,11 @@ export function NewReportWizardPage() {
 
       {error && <ErrorAlert message={error} />}
 
-      <div className="rounded-lg border border-slate-200 bg-white p-5 space-y-4">
+      <div className="scip-card space-y-4 p-5 sm:p-6">
         {step === 1 && (
           <>
             <div className="space-y-1.5">
-              <label htmlFor="report-title" className="block text-xs font-medium text-slate-700">Issue Headline *</label>
+              <label htmlFor="report-title" className="scip-label">Issue Headline *</label>
               <input
                 id="report-title"
                 type="text"
@@ -374,13 +376,13 @@ export function NewReportWizardPage() {
                 onChange={(e) => setTitle(e.target.value)}
                 onBlur={() => setFieldError('title', validateRequiredText(title, 'Issue headline', 5, 160))}
                 placeholder="e.g., Blocked stormwater drain outside Sector 4 Market"
-                className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-[#0F766E] focus:outline-none"
+                className="scip-input"
               />
               <FieldError id="report-title-error" message={fieldErrors.title} />
             </div>
 
             <div className="space-y-1.5">
-              <label htmlFor="report-description" className="block text-xs font-medium text-slate-700">Detailed Observation *</label>
+              <label htmlFor="report-description" className="scip-label">Detailed Observation *</label>
               <textarea
                 id="report-description"
                 rows={4}
@@ -390,7 +392,7 @@ export function NewReportWizardPage() {
                 onChange={(e) => setDescription(e.target.value)}
                 onBlur={() => setFieldError('description', validateRequiredText(description, 'Detailed observation', 12, 3000))}
                 placeholder="Describe visible infrastructure impact, hazards, and approximate duration..."
-                className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-[#0F766E] focus:outline-none"
+                className="scip-input"
               />
               <FieldError id="report-desc-error" message={fieldErrors.description} />
             </div>
@@ -398,7 +400,7 @@ export function NewReportWizardPage() {
             {aiSuggestion && (
               <div className="rounded-md border border-teal-200 bg-teal-50/60 p-3.5 space-y-2 text-xs">
                 <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-1.5 font-medium text-[#0F766E]">
+                  <div className="flex items-center gap-1.5 font-medium text-teal-brand-dark">
                     <Sparkles className="w-3.5 h-3.5" />
                     <span>
                       AI Suggestion: {aiSuggestion.predictedCategory} ({Math.round(aiSuggestion.confidence * 100)}% conf) • Suggested Urgency: {aiSuggestion.suggestedSeverity.toUpperCase()}
@@ -410,7 +412,7 @@ export function NewReportWizardPage() {
                       setCategory(aiSuggestion.predictedCategory);
                       setUrgency(aiSuggestion.suggestedSeverity);
                     }}
-                    className="rounded bg-[#0F766E] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#0D655E]"
+                    className="rounded bg-gradient-to-b from-teal-brand to-teal-brand-dark px-2.5 py-1 text-[11px] font-medium text-white hover:brightness-105"
                   >
                     Apply Suggestion
                   </button>
@@ -421,12 +423,12 @@ export function NewReportWizardPage() {
 
             <div className="grid sm:grid-cols-2 gap-4">
               <div className="space-y-1.5">
-                <label htmlFor="report-category" className="block text-xs font-medium text-slate-700">Category</label>
+                <label htmlFor="report-category" className="scip-label">Category</label>
                 <select
                   id="report-category"
                   value={category}
                   onChange={(e) => setCategory(e.target.value as ReportCategory)}
-                  className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm bg-white"
+                  className="scip-input"
                 >
                   {REPORT_CATEGORIES.map((c) => (
                     <option key={c} value={c}>{c}</option>
@@ -434,12 +436,12 @@ export function NewReportWizardPage() {
                 </select>
               </div>
               <div className="space-y-1.5">
-                <label htmlFor="report-urgency" className="block text-xs font-medium text-slate-700">Urgency</label>
+                <label htmlFor="report-urgency" className="scip-label">Urgency</label>
                 <select
                   id="report-urgency"
                   value={urgency}
                   onChange={(e) => setUrgency(e.target.value as UrgencyLevel)}
-                  className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm bg-white"
+                  className="scip-input"
                 >
                   <option value="low">Low</option>
                   <option value="medium">Medium</option>
@@ -455,7 +457,7 @@ export function NewReportWizardPage() {
           <>
             <div className="grid sm:grid-cols-3 gap-3">
               <div className="space-y-1">
-                <label htmlFor="report-state" className="block text-xs font-medium text-slate-700">State / UT</label>
+                <label htmlFor="report-state" className="scip-label">State / UT</label>
                 <select
                   id="report-state"
                   value={stateId}
@@ -468,7 +470,7 @@ export function NewReportWizardPage() {
                     setLocalityId(firstLoc?.id || '');
                     if (firstLoc?.pinCode) setPinCode(firstLoc.pinCode);
                   }}
-                  className="w-full rounded-md border border-slate-300 px-2.5 py-2 text-xs bg-white"
+                  className="scip-input text-xs"
                 >
                   {(geo?.states ?? [{ id: 'IN-UT-DL', name: 'Delhi' }]).map((s) => (
                     <option key={s.id} value={s.id}>{s.name}</option>
@@ -476,7 +478,7 @@ export function NewReportWizardPage() {
                 </select>
               </div>
               <div className="space-y-1">
-                <label htmlFor="report-district" className="block text-xs font-medium text-slate-700">District</label>
+                <label htmlFor="report-district" className="scip-label">District</label>
                 <select
                   id="report-district"
                   value={districtId}
@@ -486,7 +488,7 @@ export function NewReportWizardPage() {
                     setLocalityId(loc?.id || '');
                     if (loc?.pinCode) setPinCode(loc.pinCode);
                   }}
-                  className="w-full rounded-md border border-slate-300 px-2.5 py-2 text-xs bg-white"
+                  className="scip-input text-xs"
                 >
                   {districts.length === 0 ? <option value="">Any / Not Listed</option> : null}
                   {districts.map((d) => (
@@ -495,7 +497,7 @@ export function NewReportWizardPage() {
                 </select>
               </div>
               <div className="space-y-1">
-                <label htmlFor="report-locality" className="block text-xs font-medium text-slate-700">Locality</label>
+                <label htmlFor="report-locality" className="scip-label">Locality</label>
                 <select
                   id="report-locality"
                   value={localityId}
@@ -504,7 +506,7 @@ export function NewReportWizardPage() {
                     const loc = geo?.localities.find((l) => l.id === e.target.value);
                     if (loc?.pinCode) setPinCode(loc.pinCode);
                   }}
-                  className="w-full rounded-md border border-slate-300 px-2.5 py-2 text-xs bg-white"
+                  className="scip-input text-xs"
                 >
                   {localities.length === 0 ? <option value="">Standard Locality</option> : null}
                   {localities.map((l) => (
@@ -516,7 +518,7 @@ export function NewReportWizardPage() {
 
             <div className="grid sm:grid-cols-3 gap-3">
               <div className="sm:col-span-2 space-y-1">
-                <label htmlFor="report-location-name" className="block text-xs font-medium text-slate-700">Spot / Street Name *</label>
+                <label htmlFor="report-location-name" className="scip-label">Spot / Street Name *</label>
                 <input
                   id="report-location-name"
                   type="text"
@@ -531,7 +533,7 @@ export function NewReportWizardPage() {
                 <FieldError id="report-loc-error" message={fieldErrors.locationName} />
               </div>
               <div className="space-y-1">
-                <label htmlFor="report-pin" className="block text-xs font-medium text-slate-700">PIN Code</label>
+                <label htmlFor="report-pin" className="scip-label">PIN Code</label>
                 <input
                   id="report-pin"
                   type="text"
@@ -550,7 +552,7 @@ export function NewReportWizardPage() {
 
             <div className="grid sm:grid-cols-2 gap-3">
               <div className="space-y-1">
-                <label htmlFor="report-lat" className="block text-xs font-medium text-slate-700">Latitude (-90 to 90)</label>
+                <label htmlFor="report-lat" className="scip-label">Latitude (-90 to 90)</label>
                 <input
                   id="report-lat"
                   type="number"
@@ -565,7 +567,7 @@ export function NewReportWizardPage() {
                 <FieldError id="report-lat-error" message={fieldErrors.latitude} />
               </div>
               <div className="space-y-1">
-                <label htmlFor="report-lng" className="block text-xs font-medium text-slate-700">Longitude (-180 to 180)</label>
+                <label htmlFor="report-lng" className="scip-label">Longitude (-180 to 180)</label>
                 <input
                   id="report-lng"
                   type="number"
@@ -591,7 +593,7 @@ export function NewReportWizardPage() {
                 <button
                   type="button"
                   onClick={captureBrowserGps}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 px-3 py-1.5 text-xs font-medium text-[#0F2537] hover:bg-slate-50"
+                  className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 px-3 py-1.5 text-xs font-medium text-navy-950 hover:bg-slate-50"
                 >
                   <LocateFixed className="w-3.5 h-3.5" />
                   Use Device GPS
@@ -612,13 +614,13 @@ export function NewReportWizardPage() {
         {step === 3 && (
           <div className="space-y-4">
             <div className="space-y-1">
-              <div className="text-sm font-medium text-[#0F2537]">Attach Photographic Evidence (Optional, up to 4)</div>
+              <div className="text-sm font-medium text-navy-950">Attach Photographic Evidence (Optional, up to 4)</div>
               <p className="text-xs text-slate-500">Accepted formats: JPG, PNG, WEBP up to 5 MB each.</p>
             </div>
 
             <label className="flex flex-col items-center justify-center rounded-lg border border-dashed border-slate-300 bg-slate-50 p-6 cursor-pointer hover:bg-slate-100 transition-colors">
               <Upload className="w-5 h-5 text-slate-500 mb-1.5" />
-              <span className="text-xs font-medium text-[#0F2537]">
+              <span className="text-xs font-medium text-navy-950">
                 {uploading ? 'Uploading securely…' : 'Select images to upload'}
               </span>
               <input
@@ -654,9 +656,9 @@ export function NewReportWizardPage() {
 
         {step === 4 && (
           <div className="space-y-4 text-xs">
-            <h2 className="text-sm font-semibold text-[#0F2537]">Review Submission</h2>
+            <h2 className="text-sm font-semibold text-navy-950">Review Submission</h2>
             <div className="rounded-md border border-slate-200 bg-slate-50 p-4 space-y-2">
-              <div><span className="text-slate-500">Headline:</span> <span className="font-medium text-[#0F2537]">{title}</span></div>
+              <div><span className="text-slate-500">Headline:</span> <span className="font-medium text-navy-950">{title}</span></div>
               <div><span className="text-slate-500">Category & Urgency:</span> {category} • {urgency.toUpperCase()}</div>
               <div><span className="text-slate-500">Location:</span> {locationName || 'Municipal Sector'} (PIN {pinCode || 'N/A'}) • {latitude}, {longitude} ({locationSource})</div>
               <div><span className="text-slate-500">Evidence Attachments:</span> {uploadedUrls.length} file(s)</div>
@@ -682,7 +684,7 @@ export function NewReportWizardPage() {
             <button
               type="button"
               onClick={validateStepAndNext}
-              className="rounded-md bg-[#0F2537] px-5 py-2 text-xs font-medium text-white hover:bg-[#193A56]"
+              className="rounded-md bg-gradient-to-b from-navy-800 to-navy-950 px-5 py-2 text-xs font-medium text-white hover:from-navy-700 hover:to-navy-900"
             >
               Continue
             </button>
@@ -691,7 +693,7 @@ export function NewReportWizardPage() {
               type="button"
               disabled={submitting}
               onClick={() => void handleFinalSubmit()}
-              className="rounded-md bg-[#0F766E] px-5 py-2 text-xs font-medium text-white hover:bg-[#0D655E] disabled:opacity-50"
+              className="rounded-md bg-gradient-to-b from-teal-brand to-teal-brand-dark px-5 py-2 text-xs font-medium text-white hover:brightness-105 disabled:opacity-50"
             >
               {submitting ? 'Submitting…' : 'Confirm & Submit Grievance'}
             </button>
