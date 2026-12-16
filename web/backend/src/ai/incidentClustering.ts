@@ -125,7 +125,7 @@ export function detectIncidentClusters(
       if (dist > maxSpatialDistanceMeters) continue;
 
       const timeDelta = calculateTimeDeltaHours(repA.createdAt, repB.createdAt);
-      if (timeDelta > maxTemporalDeltaHours) continue;
+      if (!Number.isFinite(timeDelta) || timeDelta > maxTemporalDeltaHours) continue;
 
       const sim = vectorizer.cosineSimilarity(vectors.get(repA.id)!, vectors.get(repB.id)!);
       const isRelatedDomain =
@@ -204,6 +204,7 @@ export function detectIncidentClusters(
       Array.from(catCounts.entries()).sort((a, b) => b[1] - a[1])[0]?.[0] ?? clusterReports[0].category;
 
     const times = clusterReports.map((r) => parseEpochMillis(r.createdAt));
+    if (times.some((time) => !Number.isFinite(time))) return;
     const spanHours = Math.round(((Math.max(...times) - Math.min(...times)) / 3_600_000) * 10) / 10;
 
     const hasCritical = clusterReports.some((r) => r.urgency === 'critical');

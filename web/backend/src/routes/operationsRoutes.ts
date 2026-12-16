@@ -323,7 +323,9 @@ export function createOperationsRoutes(params: {
         entityId: incident.id,
         reports: linkedReports,
         locationName: incident.locationName,
-        isRecurrentHotspot: incident.locationName.toLowerCase().includes('sector 4'),
+        isRecurrentHotspot: linkedReports.some((report) =>
+          ai.hasRecurringAreaEvidence(report, allReports)
+        ),
       });
 
       res.json({ incident, linkedReports, inspections, riskScore });

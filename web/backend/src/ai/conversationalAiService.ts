@@ -88,6 +88,24 @@ function humanStatus(status: string): string {
   return status.replace(/_/g, ' ');
 }
 
+function hindiStatus(status: string): string {
+  const labels: Record<string, string> = {
+    submitted: 'जमा की गई',
+    processing: 'प्रक्रिया में',
+    analyzed: 'विश्लेषित',
+    linked: 'जुड़ी हुई',
+    under_review: 'समीक्षा के अधीन',
+    assigned: 'सौंपी गई',
+    resolved: 'समाधान की गई',
+    closed: 'बंद',
+    potential: 'संभावित',
+    confirmed: 'पुष्टि की गई',
+    in_progress: 'कार्य प्रगति पर',
+    dismissed: 'खारिज',
+  };
+  return labels[status] ?? humanStatus(status);
+}
+
 export class ConversationalAiService {
   private readonly hotspotService = new HotspotService();
   private readonly recurringService = new RecurringIssueService();
@@ -514,7 +532,7 @@ export class ConversationalAiService {
       entityId: r.id,
       reports: [r],
       locationName: r.locationName,
-      isRecurrentHotspot: r.locationName.toLowerCase().includes('sector 4'),
+      isRecurrentHotspot: this.ai.hasRecurringAreaEvidence(r, all),
       declaredUrgency: r.urgency,
       inferredUrgencyFromKeywords: analysis.severityIndicator,
     });
@@ -571,10 +589,10 @@ export class ConversationalAiService {
         : 'No similar reports were found within your authorized scope.';
     ans.explanation =
       similar.length > 0
-        ? similar.map((s) => `${s.reportId}: "${s.reportTitle}" — similarity ${Math.round(s.similarityScore * 100)}%, distance ${Math.round(s.distanceMeters)}m, time delta ${Math.round(s.timeDeltaHours)}h${s.isPotentialDuplicate ? ' (potential duplicate)' : ''}`).join(' ')
+        ? similar.map((s) => `${s.reportId}: "${s.reportTitle}" — similarity ${Math.round(s.similarityScore * 100)}%, distance ${s.distanceMeters === null ? 'unavailable' : `${Math.round(s.distanceMeters)}m`}, ${s.timeDeltaHours === null ? 'time delta unavailable' : `time delta ${Math.round(s.timeDeltaHours)}h`}${s.isPotentialDuplicate ? ' (potential duplicate)' : ''}`).join(' ')
         : 'The duplicate detector compared text, location and time against scoped reports and found no match above threshold.';
     ans.evidence = similar.map((s) => `${s.reportId} duplicateScore=${s.duplicateScore.toFixed(2)} terms=${s.matchingTerms.join(',')}`);
-    ans.evidence.push(`duplicateProbability=${analysis.duplicateProbability.toFixed(2)}`);
+    ans.evidence.push(`duplicate heuristic score=${analysis.duplicateProbability.toFixed(2)} (not a calibrated probability)`);
     if (actor.role === 'citizen' && similar.length === 0) {
       ans.uncertaintyNotes.push('Similar reports by other citizens are not disclosed in citizen chat.');
     }
@@ -646,7 +664,41 @@ export class ConversationalAiService {
       const dept = d.department as { name: string; id: string };
       const totals = d.totals as { reports: number; activeIncidents: number; completedReports: number };
       const resp = d.response as { medianFirstResponseHours: number | null };
-      return `${dept.name} (${dept.id}): ${totals.reports} report(s), ${totals.activeIncidents} active incident(s), ${totals.completedReports} completed report(s)${resp.medianFirstResponseHours !== null ? `, median first response ${resp.medianFirstResponseHours}h (where recorded)` : ', no recorded first-response times'}.`;
+      const resolution = d.resolution as { eligible: number; averageResolutionHours: number | null };
+      const reopen = d.reopen as { reopenedReports: number; ratePercent: number };
+      const completeness = d.completeness as { locationCompletenessPercent: number };
+      const sla = d.sla as {
+        configs: Array<{
+          response: { eligible: number; met: number };
+          resolution: { eligible: number; met: number };
+        }>;
+      } | null;
+      const responseSlaEligible = sla?.configs.reduce((sum, config) => sum + config.response.eligible, 0) ?? 0;
+      const responseSlaMet = sla?.configs.reduce((sum, config) => sum + config.response.met, 0) ?? 0;
+      const resolutionSlaEligible = sla?.configs.reduce((sum, config) => sum + config.resolution.eligible, 0) ?? 0;
+      const resolutionSlaMet = sla?.configs.reduce((sum, config) => sum + config.resolution.met, 0) ?? 0;
+      const slaSummary = !sla
+        ? 'no SLA configuration recorded'
+        : [
+            responseSlaEligible > 0
+              ? `response SLA met for ${responseSlaMet}/${responseSlaEligible} eligible report(s)`
+              : 'no eligible response SLA records',
+            resolutionSlaEligible > 0
+              ? `resolution SLA met for ${resolutionSlaMet}/${resolutionSlaEligible} eligible report(s)`
+              : 'no eligible resolution SLA records',
+          ].join('; ');
+      return [
+        `${dept.name} (${dept.id}): ${totals.reports} report(s), ${totals.activeIncidents} active incident(s), ${totals.completedReports} completed report(s)`,
+        resp.medianFirstResponseHours !== null
+          ? `median first response ${resp.medianFirstResponseHours}h (where recorded)`
+          : 'no recorded first-response times',
+        resolution.averageResolutionHours !== null
+          ? `average resolution ${resolution.averageResolutionHours}h across ${resolution.eligible} eligible report(s)`
+          : `no eligible resolution-time average (${resolution.eligible} eligible report(s))`,
+        `${reopen.reopenedReports} reopened report(s) (${reopen.ratePercent}% of reports)`,
+        `${completeness.locationCompletenessPercent}% location-completeness coverage`,
+        slaSummary,
+      ].join(', ') + '.';
     }).join(' ');
     ans.evidence = ['Source: DepartmentPerformanceService over lifecycle, attribution and SLA-config tables.'];
     ans.groundedData = { departments: depts.slice(0, 10), slaAvailable: (result as { slaAvailable?: boolean }).slaAvailable ?? false };
@@ -745,33 +797,84 @@ export class ConversationalAiService {
 
   /** Grounded citizen-response draft text (never promises dates/outcomes). */
   async buildCitizenResponseDraft(report: Report): Promise<string> {
-    const [dept, incident, official] = await Promise.all([
+    const [dept, incident, official, citizen] = await Promise.all([
       this.departmentFor(report),
       report.incidentId ? this.db.getIncidentById(report.incidentId) : Promise.resolve(null),
       this.db.getVisibleOfficialResponse(report.id),
+      this.db.getUserById(report.citizenId),
     ]);
-    const lines = [
-      `Dear citizen, thank you for reporting "${report.title}" at ${report.locationName}.`,
-      `Your report ${report.id} is currently recorded as "${humanStatus(report.status)}".`,
-    ];
-    if (dept) lines.push(`It is assigned to ${dept.name} for handling.`);
+    const isHindi = citizen?.preferredLanguage === 'HI';
+    const lines = isHindi
+      ? [
+          `नमस्ते, "${report.title}" (${report.locationName}) की सूचना देने के लिए धन्यवाद।`,
+          `आपकी रिपोर्ट ${report.id} की वर्तमान स्थिति "${hindiStatus(report.status)}" दर्ज है।`,
+        ]
+      : [
+          `Dear citizen, thank you for reporting "${report.title}" at ${report.locationName}.`,
+          `Your report ${report.id} is currently recorded as "${humanStatus(report.status)}".`,
+        ];
+    if (dept) {
+      lines.push(
+        isHindi
+          ? `इस पर कार्रवाई के लिए रिपोर्ट ${dept.name} विभाग को सौंपी गई है।`
+          : `It is assigned to ${dept.name} for handling.`
+      );
+    }
     if (incident && (incident.status === 'resolved' || incident.status === 'closed')) {
       lines.push(
         incident.resolvedAt
-          ? `The linked work (${incident.id}) was recorded as resolved on ${incident.resolvedAt}.`
-          : `The linked work (${incident.id}) is recorded as ${humanStatus(incident.status)}.`
+          ? isHindi
+            ? `संबंधित कार्य (${incident.id}) ${incident.resolvedAt} को समाधान के रूप में दर्ज हुआ।`
+            : `The linked work (${incident.id}) was recorded as resolved on ${incident.resolvedAt}.`
+          : isHindi
+            ? `संबंधित कार्य (${incident.id}) की स्थिति "${hindiStatus(incident.status)}" दर्ज है।`
+            : `The linked work (${incident.id}) is recorded as ${humanStatus(incident.status)}.`
       );
     } else if (incident) {
-      lines.push(`It is linked to work reference ${incident.id}, currently ${humanStatus(incident.status)}.`);
+      lines.push(
+        isHindi
+          ? `यह रिपोर्ट कार्य संदर्भ ${incident.id} से जुड़ी है; उसकी वर्तमान स्थिति "${hindiStatus(incident.status)}" है।`
+          : `It is linked to work reference ${incident.id}, currently ${humanStatus(incident.status)}.`
+      );
     }
-    if (official) lines.push('An officer-approved update has already been issued for this report.');
+    if (official) {
+      lines.push(
+        isHindi
+          ? 'इस रिपोर्ट के लिए अधिकारी द्वारा स्वीकृत अपडेट पहले ही जारी किया जा चुका है।'
+          : 'An officer-approved update has already been issued for this report.'
+      );
+    }
     lines.push(
       report.status === 'resolved' || report.status === 'closed'
-        ? 'If the issue reoccurs, please submit a new report with a photo if possible.'
-        : 'We will update you as the status changes. No specific completion date is being promised in this message.'
+        ? isHindi
+          ? 'समस्या फिर से होने पर, यदि संभव हो तो फोटो सहित नई रिपोर्ट दर्ज करें।'
+          : 'If the issue reoccurs, please submit a new report with a photo if possible.'
+        : isHindi
+          ? 'स्थिति बदलने पर आपको अपडेट दिया जाएगा। इस संदेश में निपटान की कोई निश्चित तारीख का वादा नहीं है।'
+          : 'We will update you as the status changes. No specific completion date is being promised in this message.'
     );
-    lines.push('— SCIP Civic Response (draft requires officer approval before sending)');
-    return lines.join(' ');
+    lines.push(
+      isHindi
+        ? '— SCIP नागरिक प्रतिक्रिया (भेजने से पहले अधिकारी की स्वीकृति आवश्यक)'
+        : '— SCIP Civic Response (draft requires officer approval before sending)'
+    );
+    const deterministicDraft = lines.join(' ');
+
+    if (this.llm.provider !== 'ollama' || !this.llm.isConfigured()) return deterministicDraft;
+
+    const groundedSummary = deterministicDraft;
+    try {
+      const narrative = await this.llm.narrate({
+        groundedSummary,
+        question: `Rewrite this as a concise, polite citizen response in ${isHindi ? 'Hindi' : 'English'}. Preserve every fact and do not add promises.`,
+        allowedReportIds: [report.id, ...(incident ? [incident.id] : [])],
+      });
+      return narrative && validateLlmText(narrative, [report.id, ...(incident ? [incident.id] : [])], groundedSummary)
+        ? narrative
+        : deterministicDraft;
+    } catch {
+      return deterministicDraft;
+    }
   }
 
   async buildOfficerSummary(actor: User, report: Report): Promise<OfficerAssistantSummary> {
@@ -792,7 +895,7 @@ export class ConversationalAiService {
       entityId: report.id,
       reports: [report],
       locationName: report.locationName,
-      isRecurrentHotspot: report.locationName.toLowerCase().includes('sector 4'),
+      isRecurrentHotspot: this.ai.hasRecurringAreaEvidence(report, scoped),
       declaredUrgency: report.urgency,
       inferredUrgencyFromKeywords: analysis.severityIndicator,
     });
@@ -808,7 +911,7 @@ export class ConversationalAiService {
     if (!assessment) uncertainty.push('No recorded priority assessment yet; risk factors above are computed on demand.');
     if (report.locationSource === 'preset' || report.locationSource === 'geocoded' || report.locationSource === 'unverified')
       uncertainty.push(`Location source is ${report.locationSource}; geographic evidence is uncertain.`);
-    if (analysis.duplicateProbability >= 0.4) uncertainty.push(`Duplicate probability ${analysis.duplicateProbability.toFixed(2)} — confirm identity of issue on site.`);
+    if (analysis.duplicateProbability >= 0.4) uncertainty.push(`Duplicate heuristic score ${analysis.duplicateProbability.toFixed(2)} (not calibrated) — confirm identity of issue on site.`);
 
     return {
       reportId: report.id,

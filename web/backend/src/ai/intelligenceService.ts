@@ -14,15 +14,17 @@ import { REPORT_CATEGORIES } from '../models/types.js';
 import type { ScipStore } from '../db/store.js';
 import { ADMIN_LOCALITIES } from '../db/seedData.js';
 import { classifyReport, determineSeverity, extractEntities } from './classifier.js';
-import { findSimilarAndDuplicateReports } from './duplicateDetector.js';
+import { calculateHaversineDistance, findSimilarAndDuplicateReports } from './duplicateDetector.js';
 import { detectIncidentClusters } from './incidentClustering.js';
 import { getSchemesForCategory } from './indiaCivicIntelligence.js';
+import { RecurringIssueService } from './recurringIssueService.js';
 import { computeExplainableRisk } from './riskScorer.js';
 import { TfIdfVectorizer } from './tfidf.js';
 import { detectPromptInjection, sanitizeTextInput } from '../validation/schemas.js';
 
 export class ScipIntelligenceService {
   private vectorizer = new TfIdfVectorizer();
+  private readonly recurringIssueService = new RecurringIssueService();
   private fittedSize = -1;
 
   constructor(private readonly db?: ScipStore) {}
@@ -63,16 +65,12 @@ export class ScipIntelligenceService {
     const entities = extractEntities(combinedText);
     const severity = determineSeverity(combinedText, report.urgency);
     const dupResult = findSimilarAndDuplicateReports(this.vectorizer, report, allReports);
-    const isHotspot =
-      report.locationName.toLowerCase().includes('sector 4') ||
-      report.locationName.toLowerCase().includes('west boulevard');
-
     const risk = computeExplainableRisk({
       entityType: 'report',
       entityId: report.id,
       reports: [report],
       locationName: report.locationName,
-      isRecurrentHotspot: isHotspot,
+      isRecurrentHotspot: this.hasRecurringAreaEvidence(report, allReports),
       declaredUrgency: report.urgency,
       inferredUrgencyFromKeywords: severity,
     });
@@ -113,12 +111,7 @@ export class ScipIntelligenceService {
       riskScore: risk.score,
       evidenceConfidence: report.evidenceConfidence,
       geographicConfidence: report.geographicConfidence,
-      dataIntegrityNote:
-        report.locationSource === 'gps'
-          ? 'Coordinates captured via device GPS sensor.'
-          : report.locationSource === 'manual_map'
-            ? 'Coordinates pinned manually by citizen on spatial grid.'
-            : 'Coordinates inferred from administrative locality; missing GPS never lowers triage priority.',
+      dataIntegrityNote: this.locationEvidenceNote(report),
       evidence,
       uncertaintyNotes,
       confidence: cls.confidence,
@@ -127,6 +120,70 @@ export class ScipIntelligenceService {
       modelUsed: 'scip-tfidf-v2.3-deterministic',
       processedAt: new Date().toISOString(),
     };
+  }
+
+  public hasRecurringAreaEvidence(report: Report, reports: Report[]): boolean {
+    const now = Date.now();
+    const cutoff = now - 90 * 24 * 60 * 60 * 1000;
+    const hasUsableCoordinates = (candidate: Report) =>
+      candidate.dataIntegrityStatus === 'verified' &&
+      Number.isFinite(candidate.latitude) &&
+      Number.isFinite(candidate.longitude) &&
+      candidate.latitude >= -90 &&
+      candidate.latitude <= 90 &&
+      candidate.longitude >= -180 &&
+      candidate.longitude <= 180;
+
+    if (!hasUsableCoordinates(report)) return false;
+    const nearbyReports = reports.filter((candidate) => {
+      if (
+        candidate.id === report.id ||
+        candidate.category !== report.category ||
+        !hasUsableCoordinates(candidate)
+      ) {
+        return false;
+      }
+      const createdAt = Date.parse(candidate.createdAt);
+      return (
+        Number.isFinite(createdAt) &&
+        createdAt >= cutoff &&
+        createdAt <= now &&
+        calculateHaversineDistance(
+          report.latitude,
+          report.longitude,
+          candidate.latitude,
+          candidate.longitude
+        ) <= 600
+      );
+    });
+    if (nearbyReports.length === 0) return false;
+
+    return this.recurringIssueService
+      .identifyRecurringIssues([report, ...nearbyReports], {
+        category: report.category,
+        days: 90,
+        minReports: 2,
+      })
+      .some(
+        (issue) =>
+          issue.representativeReportIds.includes(report.id) &&
+          issue.independentSupportCount >= 2
+      );
+  }
+
+  private locationEvidenceNote(report: Report): string {
+    switch (report.locationSource) {
+      case 'gps':
+        return 'GPS is the submitter-declared location source; coordinates are not independently authenticated.';
+      case 'manual_map':
+        return 'Coordinates were manually pinned by the submitter and are not independently verified.';
+      case 'geocoded':
+        return 'Coordinates were geocoded from submitted location details; verify them before dispatch.';
+      case 'preset':
+        return 'A preset location was selected; confirm the exact location before dispatch.';
+      case 'unverified':
+        return 'Location is marked unverified; confirm it before dispatch.';
+    }
   }
 
   public detectClusters(reports: Report[], radiusMeters = 550, windowHours = 48): SpatioTemporalCluster[] {
@@ -297,10 +354,7 @@ export class ScipIntelligenceService {
     });
 
     const elapsedMs = Math.max(1, Date.now() - t0);
-    const hasGemini = Boolean(process.env.GEMINI_API_KEY);
-    const prefix = hasGemini
-      ? '[Deterministic Tool Synthesis — Configure Gemini narrative endpoint for LLM prose]'
-      : '[Deterministic Fallback Intelligence Briefing — GEMINI_API_KEY not configured]';
+    const prefix = '[Deterministic SCIP Intelligence Briefing — no LLM generated this response]';
 
     const summaryParts = [
       `${prefix} Executed under ${actor.role} authorization scope (${elapsedMs}ms).`,
@@ -319,7 +373,9 @@ export class ScipIntelligenceService {
       recommendedActions.push(`Verify ${pendingReview[0].id} via Human Review Workflow before authorizing dispatch.`);
     }
     if (p1Incidents.length > 0) {
-      recommendedActions.push(`Prioritize P1 Critical response at ${p1Incidents[0].locationName} within 24h Critical SLA.`);
+      recommendedActions.push(
+        `Prioritize P1 Critical work at ${p1Incidents[0].locationName}; check the active department SLA before setting an expected response time.`
+      );
     }
     if (schemes.length > 0) {
       recommendedActions.push(`Align remediation reporting with ${schemes[0].name} (${schemes[0].ministry}).`);
@@ -338,7 +394,7 @@ export class ScipIntelligenceService {
       recommendedActions,
       uncertaintyDisclaimer:
         'Deterministic SCIP tool output (not Gemini-generated prose). AI-identified clusters and duplicate scores require independent human verification.',
-      modelUsed: hasGemini ? 'scip-tools-deterministic-v2.3' : 'scip-deterministic-fallback-v2.3',
+      modelUsed: 'scip-deterministic-v2.3',
       isLocalFallback: true,
     };
   }

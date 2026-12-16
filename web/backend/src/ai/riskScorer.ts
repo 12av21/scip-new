@@ -70,10 +70,10 @@ export function computeExplainableRisk(params: {
     score: severityScore,
     description:
       governingUrgency === 'critical'
-        ? 'Critical urgency indicators detected (electrocution / structural / major flood hazard)'
+        ? 'Critical urgency is recorded or inferred; verify the reported hazard and evidence before action.'
         : governingUrgency === 'high'
-          ? 'High severity conditions reported impacting public safety'
-          : 'Standard municipal observation without immediate structural danger',
+          ? 'High urgency is recorded or inferred; confirm the reported conditions from field evidence.'
+          : 'No high or critical urgency was present in the records supplied to this calculation.',
   });
 
   const densityScore = count >= 5 ? 95 : count >= 3 ? 75 : count >= 2 ? 50 : 15;
@@ -81,7 +81,7 @@ export function computeExplainableRisk(params: {
     factor: 'Community Report Density',
     weight: 0.25,
     score: densityScore,
-    description: `${count} independent citizen report(s) in immediate perimeter`,
+    description: `${count} report(s) were supplied to this calculation; contributor independence was not assessed here.`,
   });
 
   const lowerLoc = locationName.toLowerCase();
@@ -94,13 +94,13 @@ export function computeExplainableRisk(params: {
     ['ambulance', 'hospital'].some((k) => allText.includes(k))
   ) {
     impactScore = 95;
-    impactReason = 'Directly affects emergency access corridor, transit station, or medical/school zone';
+    impactReason = 'A place or report-text keyword matched; proximity to a facility or actual impact was not verified.';
   } else if (
     ['market', 'boulevard', 'junction', 'plaza'].some((k) => lowerLoc.includes(k)) ||
     ['traffic jam', 'flooded road'].some((k) => allText.includes(k))
   ) {
     impactScore = 75;
-    impactReason = 'Located on primary commercial artery or heavy transit intersection';
+    impactReason = 'A place or report-text keyword matched; traffic volume or commercial importance was not verified.';
   }
 
   factors.push({
@@ -114,13 +114,17 @@ export function computeExplainableRisk(params: {
   let velocityDesc = 'Steady or single occurrence timeframe';
   if (reports.length >= 2) {
     const times = reports.map((r) => parseEpochMillis(r.createdAt));
-    const spanHours = (Math.max(...times) - Math.min(...times)) / 3_600_000;
-    if (spanHours <= 3) {
-      velocityScore = 90;
-      velocityDesc = `Rapid surge: ${reports.length} incoming reports within ${spanHours.toFixed(1)} hours`;
-    } else if (spanHours <= 12) {
-      velocityScore = 65;
-      velocityDesc = 'Escalating reports within past 12 hours';
+    if (!times.every(Number.isFinite)) {
+      velocityDesc = 'Escalation velocity was not assessed because one or more report timestamps are invalid.';
+    } else {
+      const spanHours = (Math.max(...times) - Math.min(...times)) / 3_600_000;
+      if (spanHours <= 3) {
+        velocityScore = 90;
+        velocityDesc = `Rapid surge: ${reports.length} incoming reports within ${spanHours.toFixed(1)} hours`;
+      } else if (spanHours <= 12) {
+        velocityScore = 65;
+        velocityDesc = 'Escalating reports within past 12 hours';
+      }
     }
   }
 
@@ -137,8 +141,8 @@ export function computeExplainableRisk(params: {
     weight: 0.05,
     score: recurrenceScore,
     description: isRecurrentHotspot
-      ? 'Area identified as recurring municipal issue hotspot'
-      : 'First documented incident occurrence in recent monitoring window',
+      ? 'A recurrence signal was supplied from related records; it should be verified before operational action.'
+      : 'No qualifying recurrence evidence was supplied to this calculation.',
   });
 
   const composite = factors.reduce((sum, f) => sum + f.score * f.weight, 0);

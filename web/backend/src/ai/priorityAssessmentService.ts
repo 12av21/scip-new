@@ -34,16 +34,48 @@ export class PriorityAssessmentService {
           : report.urgency === 'medium'
             ? 'medium'
             : 'low';
+    const locationVerified =
+      report.dataIntegrityStatus === 'verified' &&
+      report.locationSource !== 'unverified' &&
+      Number.isFinite(report.latitude) &&
+      Number.isFinite(report.longitude) &&
+      report.latitude >= -90 &&
+      report.latitude <= 90 &&
+      report.longitude >= -180 &&
+      report.longitude <= 180;
     const result: PriorityAssessmentResult = assessPriority({
       text: `${report.title} ${report.description}`,
       category: report.category,
       severity: severity as 'low' | 'medium' | 'high' | 'critical',
-      locationVerified: Boolean(report.latitude && report.longitude),
+      locationVerified,
       evidenceQuality: Array.isArray(report.images) && report.images.length > 0 ? 0.8 : 0.4,
       corroborationCount: 1,
       historicalRecurrence: 0,
       publicSafetyImpact: report.urgency === 'critical' ? 0.9 : report.urgency === 'high' ? 0.7 : 0.3,
     });
+    const evidence = [
+      `Citizen-declared urgency: ${report.urgency}.`,
+      `Recorded category: ${report.category}.`,
+      report.images.length > 0
+        ? `${report.images.length} image attachment(s) submitted; image contents were not independently verified.`
+        : 'No image attachments were submitted.',
+      locationVerified
+        ? `Usable coordinates are recorded from the declared ${report.locationSource} source; location is not independently authenticated.`
+        : 'Location coordinates are missing, invalid, or marked unverified; confirm the location before dispatch.',
+    ];
+    if (!report.description.trim()) evidence.push('No report description was supplied.');
+
+    const recommendedAction =
+      report.urgency === 'critical' || report.urgency === 'high'
+        ? 'Prioritize human review of the reported urgency; verify the hazard and location before dispatch.'
+        : !locationVerified || report.images.length === 0
+          ? 'Review the report and request a safe-to-share photo or location clarification if it would help triage.'
+          : 'Review the submitted evidence and assign through the normal department workflow.';
+    const explanation = [
+      ...result.reasoning,
+      'Assessment confidence is rule-based and is not statistically calibrated.',
+      ...evidence,
+    ].join(' ');
 
     const id = `PA-${Date.now()}-${crypto.randomInt(100, 999)}`;
     await this.db.savePriorityAssessment({
@@ -54,9 +86,9 @@ export class PriorityAssessmentService {
       urgency: report.urgency,
       confidence: result.confidence,
       factors: result.factors,
-      evidence: [],
-      explanation: result.reasoning.join(' '),
-      recommendedAction: 'Review and assign according to priority.',
+      evidence,
+      explanation,
+      recommendedAction,
       assessmentVersion: '1.0.0',
       processingStatus: 'completed',
       reviewStatus: 'pending',
@@ -72,8 +104,8 @@ export class PriorityAssessmentService {
       confidence: Number(saved?.confidence ?? result.confidence),
       factors: JSON.parse(String(saved?.factors_json ?? '{}')) as Record<string, number>,
       evidence: JSON.parse(String(saved?.evidence_json ?? '[]')) as unknown[],
-      explanation: String(saved?.explanation ?? result.reasoning.join(' ')),
-      recommendedAction: String(saved?.recommended_action ?? 'Review and assign according to priority.'),
+      explanation: String(saved?.explanation ?? explanation),
+      recommendedAction: String(saved?.recommended_action ?? recommendedAction),
       assessmentVersion: String(saved?.assessment_version ?? '1.0.0'),
       processingStatus: String(saved?.processing_status ?? 'completed'),
       reviewStatus: String(saved?.review_status ?? 'pending'),

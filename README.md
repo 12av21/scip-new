@@ -87,7 +87,11 @@ Copy `/web/backend/.env.example` to `/web/backend/.env` for local configuration:
 - `SCIP_TOKEN_SECRET`: Secret used to sign HMAC-SHA256 Bearer tokens (ephemeral CSPRNG key generated if unset)
 - `SCIP_ADMIN_PASSCODE`: Optional bootstrap passcode for `admin@scip.gov` (when unset, the first-run UI claims admin credentials atomically once via `/api/v1/auth/bootstrap-admin`)
 - `CORS_ORIGIN`: Comma-separated allowed origins (default `http://localhost:5173,http://127.0.0.1:5173`)
-- `GEMINI_API_KEY`: Optional external LLM key (absent in default setup; Decision Support runs deterministically and labels itself as local fallback)
+- `SCIP_LLM_PROVIDER`: Defaults to `none`; Gemini requires explicit `gemini` plus a backend-only `GEMINI_API_KEY`. `ollama` is development-only and uses a local Ollama server.
+- `SCIP_LLM_MODEL`: Optional model override. Gemini's default is `gemini-3.5-flash-lite`; Ollama's default is `qwen3:4b`.
+- `GEMINI_API_KEY`: Optional Gemini Developer API key; never put it in frontend configuration. Hosted inference is disabled unless explicitly selected.
+
+For local-only model experiments, install Ollama, run `ollama pull qwen3:4b`, then set `SCIP_LLM_PROVIDER=ollama` in the backend development environment. The backend calls only `127.0.0.1:11434`; this adapter is rejected in production and is not required for any SCIP feature. Hosted free tiers, quotas, model availability, and provider data policies can change; review them before opting in.
 
 ## 9. Database Architecture & Setup
 
@@ -216,6 +220,6 @@ Building `web/frontend` (`npm --prefix web/frontend run build`) allows a single 
 ## 21. Known Limitations
 
 1. **Runtime Database Engine**: PostgreSQL is not installed in the container runtime; `/web/backend` executes the shared schema via Node 22 built-in `node:sqlite` (WAL mode), while `postgresSchema.sql` and `exportPostgresMigration.ts` prepare the manual migration path.
-2. **Decision Support Narrative Generation**: Without `GEMINI_API_KEY` and external LLM wiring, the Decision Support Agent executes real database tools and produces deterministic structured briefings clearly labeled as local fallback output.
+2. **LLM assistance is optional**: `SCIP_LLM_PROVIDER=none` is the default. Deterministic answers and operational features remain available without any model. Gemini is an explicit opt-in; its free-tier limits and data terms may change. Local Ollama is development-only and is not a production dependency.
 3. **Android Live Emulator Sync**: `/api/v1/sync/*` passes HTTP contract tests and `ScipSyncClient.kt` compiles into the APK, but live execution inside an Android emulator against the local backend was not performed in this container.
 4. **Coordinate Projection Map**: Web spatial views plot coordinates on an HTML5 `<canvas>` coordinate grid without requiring third-party map API keys or external map tiles.

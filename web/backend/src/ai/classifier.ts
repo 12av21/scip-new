@@ -93,6 +93,33 @@ const HINDI_HAZARD_TERMS: Record<string, string> = {
   'गंदगी': 'dirt', 'कूड़ा': 'garbage', 'कचरा': 'waste',
 };
 
+const HINDI_CLASSIFICATION_TERMS: Record<string, string> = {
+  'नाली': 'drain', 'नाला': 'drain', 'सीवर': 'sewer sewage', 'पानी': 'water',
+  'जलभराव': 'flooding waterlogging', 'बाढ़': 'flooding', 'रिसाव': 'leak',
+  'पाइप': 'pipe', 'गटर': 'gutter', 'सड़क': 'road', 'गड्ढा': 'pothole',
+  'यातायात': 'traffic', 'जाम': 'congestion traffic', 'कूड़ा': 'garbage waste',
+  'कचरा': 'garbage waste', 'कूड़ेदान': 'bin', 'गंदगी': 'dirt sanitation',
+  'सफाई': 'cleanliness', 'बदबू': 'odor smell', 'बिजली': 'electricity power',
+  'तार': 'wire cable', 'खंभा': 'pole', 'स्ट्रीटलाइट': 'streetlight',
+  'अंधेरा': 'dark streetlight', 'चिंगारी': 'sparking', 'पेड़': 'tree',
+  'शाखा': 'branch', 'पार्क': 'park', 'घास': 'grass', 'बगीचा': 'garden',
+  'इमारत': 'building', 'दीवार': 'wall', 'दरार': 'crack', 'पुल': 'bridge',
+  'ढहना': 'collapse', 'मच्छर': 'mosquito', 'बीमारी': 'disease', 'डेंगू': 'dengue',
+  'मलेरिया': 'malaria', 'चूहा': 'rat rodent', 'कुत्ता': 'dog', 'शोर': 'noise',
+  'लाउडस्पीकर': 'loudspeaker', 'संगीत': 'music', 'तेज आवाज': 'loud noise',
+  'खुला मैनहोल': 'open manhole', 'जीवित तार': 'live wire',
+  'गैस रिसाव': 'gas leak', 'गंभीर चोट': 'severe injury',
+};
+
+function addHindiClassificationTerms(text: string): string {
+  const aliases = new Set(
+    Object.entries(HINDI_CLASSIFICATION_TERMS)
+      .filter(([hindi]) => text.includes(hindi))
+      .map(([, english]) => english)
+  );
+  return aliases.size > 0 ? `${text} ${Array.from(aliases).join(' ')}` : text;
+}
+
 const HAZARD_TERMS = [
   'flooding', 'deep water', 'stalled vehicle', 'open manhole', 'live wire',
   'electric shock hazard', 'sparking wire', 'gas smell', 'building collapse',
@@ -116,7 +143,8 @@ export function classifyReport(
   text: string,
   declaredCategory: ReportCategory | null = null
 ): ClassificationResult {
-  const docVec = vectorizer.transform(text);
+  const normalizedText = addHindiClassificationTerms(text);
+  const docVec = vectorizer.transform(normalizedText);
   const scores: CategoryScore[] = CATEGORY_PROFILES.map((profile) => {
     const profileVec = vectorizer.transform(profile.terms.join(' '));
     const rawSim = vectorizer.cosineSimilarity(docVec, profileVec);
@@ -130,7 +158,7 @@ export function classifyReport(
   const disambiguationApplied: string[] = [];
   let top = scores[0];
   let confidenceAdj = 0;
-  const lower = text.toLowerCase();
+  const lower = normalizedText.toLowerCase();
 
   if (GARBAGE_REGEX.test(lower) && ANIMAL_REGEX.test(lower)) {
     const match = scores.find((s) => s.category === 'Public Sanitation');
@@ -235,7 +263,7 @@ export function extractEntities(text: string): ExtractedEntities {
 }
 
 export function determineSeverity(text: string, urgencyDeclared: UrgencyLevel | null = null): UrgencyLevel {
-  const lower = text.toLowerCase();
+  const lower = addHindiClassificationTerms(text).toLowerCase();
   const criticalKeywords = ['live wire', 'collapse', 'sparking', 'gas leak', 'gas smell', 'major flood', 'electrocution', 'severe injury', 'blocked ambulance'];
   const highKeywords = ['flooded road', 'submerged', 'stalled vehicle', 'open manhole', 'burst pipe', 'overflowing sewage', 'heavy congestion', 'fallen tree blocking'];
   const mediumKeywords = ['pothole', 'broken light', 'garbage piled', 'water logging', 'slow traffic', 'foul smell'];

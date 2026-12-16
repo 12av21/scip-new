@@ -4,7 +4,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { classifyReport, extractEntities } from '../src/ai/classifier.js';
+import { classifyReport, determineSeverity, extractEntities } from '../src/ai/classifier.js';
 import { findSimilarAndDuplicateReports } from '../src/ai/duplicateDetector.js';
 import { detectIncidentClusters } from '../src/ai/incidentClustering.js';
 import { generateIndiaCivicIntelligence, isValidPinCode } from '../src/ai/indiaCivicIntelligence.js';
@@ -687,6 +687,11 @@ describe('SCIP Phase 10 — Sync, Database, Security & AI Verification Suite', (
       assert.ok(res.confidence >= 0 && res.confidence <= 1);
     }
     assert.ok(correct >= 7, `Expected >= 7/8 labelled accuracy, got ${correct}/8`);
+
+    const hindiDrainage = classifyReport(vec, 'मोहल्ले की नाली बंद है और पानी सड़क पर जमा है', null);
+    assert.equal(hindiDrainage.predictedCategory, 'Water & Drainage');
+    assert.ok(hindiDrainage.topScore > 0);
+    assert.equal(determineSeverity('बिजली का जीवित तार सड़क पर गिरा', null), 'critical');
 
     // Entity extraction
     const ents = extractEntities('Broken water pipe on Sector 4 Main Road near 110001 for 3 days');

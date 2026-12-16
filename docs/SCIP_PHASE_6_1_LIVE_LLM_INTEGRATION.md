@@ -1,29 +1,30 @@
 # SCIP Phase 6.1 — Live LLM Integration
 
-Status: **the Gemini integration is implemented, hardened, and fully verified
-with mocked provider responses. Live verification remains UNVERIFIED in this
-environment because no valid API key is provisioned** (see §3). No successful
-live provider call is claimed.
+Status: **Gemini is covered by mocked provider tests; no live Gemini call is
+claimed. Ollama/Qwen3 is an optional development-only adapter and was not
+tested against a running local model.** Hosted inference is disabled by
+default.
 
 ## 1. Existing adapter (reused, not duplicated)
 
 Phase 6 already contained `GeminiLlmAdapter` + `DeterministicOnlyAdapter` in
 `web/backend/src/ai/llmAdapter.ts`, wired into `ConversationalAiService`
 (explanation rephrasing only; deterministic answers remain the source of
-truth). Phase 6.1 hardened that adapter in place; no second provider adapter
-was created.
+truth). The optional Ollama adapter can also rephrase grounded summaries in
+development; neither adapter controls priority, authorization, or decisions.
 
 ### Hardening added in 6.1
 
-- **Explicit enable/disable:** `SCIP_LLM_PROVIDER=gemini|none`. `none` (or an
-  empty key) always yields the deterministic engine. Validated at startup in
+- **Explicit enable/disable:** `SCIP_LLM_PROVIDER=gemini|none|ollama`.
+  Default is `none`; `ollama` is development-only. An empty Gemini key always
+  yields the deterministic engine. Validated at startup in
   `config/env.ts` (`llmProvider`, `llmModel`, `llmTimeoutMs`,
   `llmMaxOutputTokens`, `llmMaxConcurrent` are now part of `RuntimeConfig`;
   invalid values fail config validation without printing secrets).
 - **Configurable limits:** `SCIP_LLM_TIMEOUT_MS` (default 10000, clamped
   1000–30000), `SCIP_LLM_MAX_OUTPUT_TOKENS` (default 400, clamped 64–1024),
   `SCIP_LLM_MAX_CONCURRENT` (default 4, clamped 1–16), `SCIP_LLM_MODEL`
-  (default `gemini-1.5-flash`).
+  (default `gemini-3.5-flash-lite`; Ollama defaults to `qwen3:4b`).
 - **Retry policy (narrow):** at most 2 attempts, only for transient failures
   (HTTP 429/500/502/503/504 and network throws), 250 ms backoff. No retry on
   timeout abort, 401/403 (invalid key), 404 (model), or invalid model output.
@@ -67,11 +68,12 @@ all (verified by spy test: 0 calls).
 
 The prompt contains only: the user's question (≤500 chars), intent label, the
 deterministic direct answer, evidence strings, and in-scope report IDs.
-Citizen names, emails, phones, officer review notes, and other citizens'
-records are never sent. The key travels only in the server-side request URL
-to Google's API, is never present in the request body, responses, audit logs,
-or the frontend bundle (bundle scan: 0 hits for `GEMINI_API_KEY` /
-`generativelanguage` / `SCIP_LLM`).
+The raw user question and account name/email/phone fields are not included in
+the hosted request; the question is used only to select English or
+Hindi/Hinglish. A scoped generated summary is sent, so operators must still
+review the data content and the provider's current terms before opting in.
+The key travels only in the server-side request URL to Google's API, not the
+request body, responses, audit logs, or frontend bundle.
 
 ## 2. How to enable (operator steps)
 
@@ -83,7 +85,9 @@ or the frontend bundle (bundle scan: 0 hits for `GEMINI_API_KEY` /
 3. Restart the backend. Calls include the Gemini API version in the request
    path (`v1beta`); if Google retires the configured model, rotate
    `SCIP_LLM_MODEL` — 404s classify as `model_not_found` and fall back.
-4. To verify live behaviour in CI, run `tests/phase61.test.ts` test 14 with
+4. For local experimentation, install Ollama, run `ollama pull qwen3:4b`,
+   then set `SCIP_LLM_PROVIDER=ollama` outside production. To verify live
+   Gemini behaviour in CI, run `tests/phase61.test.ts` test 14 with
    `GEMINI_API_KEY` present in the process environment (it self-skips
    otherwise).
 
@@ -94,14 +98,13 @@ backend `.env` via `process.loadEnvFile`):
 
 ```text
 GEMINI_API_KEY present (backend .env): false
-SCIP_LLM_PROVIDER: (unset)
-adapter.isConfigured(): false model=gemini-1.5-flash timeoutMs=10000 maxOutputTokens=400
-RESULT: LIVE_UNVERIFIED — no valid key configured; deterministic fallback would be used. No provider call made.
+SCIP_LLM_PROVIDER: none
+RESULT: LIVE_UNVERIFIED — no valid key configured; deterministic fallback is used. No provider call made.
 ```
 
 - `GEMINI_API_KEY` in `web/backend/.env`: present = empty (length 0).
 - `GEMINI_API_KEY` / `GOOGLE_API_KEY` in the process environment: unset.
-- `SCIP_LLM_PROVIDER` / `SCIP_LLM_MODEL`: unset.
+- `SCIP_LLM_PROVIDER`: `none`; no model request is made.
 
 **Genuine live Gemini API calls completed: 0.** Live integration therefore
 remains unverified until an operator provisions a key; everything else

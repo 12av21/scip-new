@@ -24,12 +24,26 @@ export function calculateHaversineDistance(lat1: number, lon1: number, lat2: num
 
 export function parseEpochMillis(iso: string): number {
   const ms = Date.parse(iso);
-  return Number.isNaN(ms) ? Date.now() : ms;
+  return Number.isFinite(ms) ? ms : Number.NaN;
 }
 
 export function calculateTimeDeltaHours(timeA: string, timeB: string): number {
-  const diffHours = Math.abs(parseEpochMillis(timeA) - parseEpochMillis(timeB)) / 3_600_000;
+  const epochA = parseEpochMillis(timeA);
+  const epochB = parseEpochMillis(timeB);
+  if (!Number.isFinite(epochA) || !Number.isFinite(epochB)) return Number.NaN;
+  const diffHours = Math.abs(epochA - epochB) / 3_600_000;
   return Math.round(diffHours * 10) / 10;
+}
+
+function hasValidCoordinates(report: Report): boolean {
+  return (
+    Number.isFinite(report.latitude) &&
+    Number.isFinite(report.longitude) &&
+    report.latitude >= -90 &&
+    report.latitude <= 90 &&
+    report.longitude >= -180 &&
+    report.longitude <= 180
+  );
 }
 
 export function findSimilarAndDuplicateReports(
@@ -55,23 +69,25 @@ export function findSimilarAndDuplicateReports(
     const reportVec = precomputedVectors?.get(report.id) ?? vectorizer.transform(reportText, report.id);
 
     const textSim = vectorizer.cosineSimilarity(targetVec, reportVec);
-    const distanceMeters = calculateHaversineDistance(
-      targetReport.latitude,
-      targetReport.longitude,
-      report.latitude,
-      report.longitude
-    );
-    const timeDeltaHours = calculateTimeDeltaHours(targetReport.createdAt, report.createdAt);
+    const distanceMeters =
+      hasValidCoordinates(targetReport) && hasValidCoordinates(report)
+        ? calculateHaversineDistance(targetReport.latitude, targetReport.longitude, report.latitude, report.longitude)
+        : null;
+    const rawTimeDeltaHours = calculateTimeDeltaHours(targetReport.createdAt, report.createdAt);
+    const timeDeltaHours = Number.isFinite(rawTimeDeltaHours) ? rawTimeDeltaHours : null;
     const matchingTerms = vectorizer.getMatchingTerms(targetVec, reportVec, 4);
 
-    const spatialFactor = Math.max(0, 1 - distanceMeters / 300);
-    const temporalFactor = Math.max(0, 1 - timeDeltaHours / 48);
+    const spatialFactor = distanceMeters === null ? 0 : Math.max(0, 1 - distanceMeters / 300);
+    const temporalFactor = timeDeltaHours === null ? 0 : Math.max(0, 1 - timeDeltaHours / 48);
     const categoryFactor = targetReport.category === report.category ? 1.0 : 0.4;
 
     const dupScore = (textSim * 0.5 + spatialFactor * 0.35 + temporalFactor * 0.15) * categoryFactor;
-    const isDuplicate = dupScore >= 0.7 || (distanceMeters <= 50 && timeDeltaHours <= 12 && textSim >= 0.55);
+    const isDuplicate =
+      distanceMeters !== null &&
+      timeDeltaHours !== null &&
+      (dupScore >= 0.7 || (distanceMeters <= 50 && timeDeltaHours <= 12 && textSim >= 0.55));
 
-    if (textSim >= thresholdSimilarity || distanceMeters <= 200) {
+    if (textSim >= thresholdSimilarity || (distanceMeters !== null && distanceMeters <= 200)) {
       matches.push({
         reportId: report.id,
         reportTitle: report.title,
@@ -104,7 +120,14 @@ export function findSimilarAndDuplicateReports(
       evidence.push('AI Interpretation: Potential duplicate citizen report regarding the same underlying ground event (requires human confirmation; not proof of fraud).');
     } else {
       duplicateProbability = Math.round(Math.min(0.69, Math.max(0, highestMatch.duplicateScore)) * 100) / 100;
-      evidence.push(`Related reports identified in vicinity (${highestMatch.distanceMeters}m), distinct observations`);
+      if (highestMatch.distanceMeters === null) {
+        evidence.push(`Related report identified by text similarity; location coordinates were unavailable for spatial comparison (${highestMatch.reportId}).`);
+      } else {
+        evidence.push(`Related reports identified in vicinity (${highestMatch.distanceMeters}m), distinct observations`);
+      }
+      if (highestMatch.timeDeltaHours === null) {
+        evidence.push('Submission timestamp unavailable; temporal proximity was not assessed.');
+      }
     }
   } else {
     evidence.push('No immediate duplicate reports detected within standard spatial/temporal window.');

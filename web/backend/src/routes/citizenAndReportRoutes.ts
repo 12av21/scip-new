@@ -241,7 +241,7 @@ export function createCitizenAndReportRoutes(params: {
         entityId: report.id,
         reports: [report],
         locationName: report.locationName,
-        isRecurrentHotspot: report.locationName.toLowerCase().includes('sector 4'),
+        isRecurrentHotspot: ai.hasRecurringAreaEvidence(report, allReports),
         declaredUrgency: report.urgency,
         inferredUrgencyFromKeywords: analysis.severityIndicator,
       });

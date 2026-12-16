@@ -6,7 +6,7 @@ import path from 'node:path';
 import { after, before, beforeEach, afterEach, describe, it } from 'node:test';
 import { createScipApp } from '../src/app.js';
 import { ConversationalAiService } from '../src/ai/conversationalAiService.js';
-import { GeminiLlmAdapter, validateLlmText } from '../src/ai/llmAdapter.js';
+import { createLlmAdapter, GeminiLlmAdapter, OllamaLlmAdapter, validateLlmText } from '../src/ai/llmAdapter.js';
 import type { ScipStore } from '../src/db/store.js';
 import type { Report } from '../src/models/types.js';
 
@@ -40,12 +40,20 @@ describe('Phase 6.1 — Gemini adapter (mocked provider)', () => {
         return mockRes(200, geminiBody('Your report REP-P6-001 is currently assigned and in progress.'));
       },
     });
-    const text = await adapter.narrate(REQ);
+    const requestWithPersonalData = {
+      ...REQ,
+      question: 'Meri report 9876543210 aur citizen@example.com ki sthiti kya hai?',
+    };
+    const text = await adapter.narrate(requestWithPersonalData);
     assert.equal(text, 'Your report REP-P6-001 is currently assigned and in progress.');
     assert.equal(adapter.lastErrorKind, null);
-    assert.ok(seenUrl.startsWith('https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent'));
+    assert.ok(seenUrl.startsWith('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent'));
     assert.ok(!seenBody.includes('test-key-not-real'), 'key must not be in request body/prompt');
     assert.ok(seenBody.includes('"maxOutputTokens":400'));
+    assert.ok(seenBody.includes('Hindi or Hinglish'));
+    assert.ok(!seenBody.includes('9876543210'));
+    assert.ok(!seenBody.includes('citizen@example.com'));
+    assert.ok(!seenBody.includes(requestWithPersonalData.question));
   });
 
   it('2. provider unavailable (network throw) retries once then falls back', async () => {
@@ -504,5 +512,151 @@ describe('Phase 6.1 — NLU intent understanding and service consistency', () =>
     assert.equal(res.data.answer.isLocalFallback, true);
     assert.ok(!JSON.stringify(res.data).includes('GEMINI_API_KEY'));
     assert.ok(!JSON.stringify(res.data).includes('generativelanguage'));
+  });
+
+  it('25. department performance summary includes recorded resolution, reopen, location and SLA coverage', async () => {
+    const res = await apiJson('/assistant/ask', {
+      method: 'POST',
+      token: deptToken,
+      body: { message: 'department performance' },
+    });
+    assert.equal(res.status, 200);
+    assert.match(res.data.answer.explanation, /resolution|eligible resolution/i);
+    assert.match(res.data.answer.explanation, /reopened report/i);
+    assert.match(res.data.answer.explanation, /location-completeness coverage/i);
+    assert.match(res.data.answer.explanation, /SLA/i);
+  });
+
+  it('26. recorded priority assessment reports evidence and treats zero latitude as valid', async () => {
+    const original = await db.getReportById(repA.id);
+    assert.ok(original);
+    await db.upsertReport({
+      ...original,
+      latitude: 0,
+      longitude: 10,
+      dataIntegrityStatus: 'verified',
+    });
+    try {
+      const { PriorityAssessmentService } = await import('../src/ai/priorityAssessmentService.js');
+      const assessment = await new PriorityAssessmentService(db).assessReport(repA.id);
+      assert.ok(assessment.factors.geographicImpact > 0.1);
+      assert.ok(assessment.evidence.length >= 4);
+      assert.ok(assessment.evidence.some((item) => item.includes('image attachment')));
+      assert.ok(assessment.explanation.includes('not statistically calibrated'));
+    } finally {
+      await db.upsertReport(original);
+    }
+  });
+
+  it('27. Hindi citizen-response drafts are deterministic and the optional local model stays on loopback', async () => {
+    const citizen = await db.getUserById(citizenAId);
+    assert.ok(citizen);
+    const previousProvider = process.env.SCIP_LLM_PROVIDER;
+    const previousNodeEnv = process.env.NODE_ENV;
+    await db.upsertUser({ ...citizen, preferredLanguage: 'HI' });
+    try {
+      process.env.NODE_ENV = 'test';
+      process.env.SCIP_LLM_PROVIDER = 'none';
+      const deterministic = await service.buildCitizenResponseDraft(repA);
+      assert.ok(deterministic.includes('आपकी रिपोर्ट'));
+      assert.ok(deterministic.includes(repA.id));
+      assert.ok(deterministic.includes('निश्चित तारीख का वादा नहीं है'));
+
+      process.env.SCIP_LLM_PROVIDER = 'ollama';
+      let requestedUrl = '';
+      const local = new OllamaLlmAdapter({
+        model: 'qwen3:4b',
+        fetchFn: async (url, init) => {
+          requestedUrl = url;
+          assert.ok(String(init.body).includes('Hindi'));
+          return mockRes(200, {
+            message: { content: `आपकी रिपोर्ट ${repA.id} की स्थिति सौंपी गई दर्ज है।` },
+          });
+        },
+      });
+      const localService = new ConversationalAiService(db, ai, local);
+      const drafted = await localService.buildCitizenResponseDraft(repA);
+      assert.equal(requestedUrl, 'http://127.0.0.1:11434/api/chat');
+      assert.ok(drafted.includes(repA.id));
+
+      const unavailableService = new ConversationalAiService(
+        db,
+        ai,
+        new OllamaLlmAdapter({ fetchFn: async () => mockRes(503, {}) })
+      );
+      assert.equal(await unavailableService.buildCitizenResponseDraft(repA), deterministic);
+    } finally {
+      await db.upsertUser(citizen);
+      if (previousProvider === undefined) delete process.env.SCIP_LLM_PROVIDER;
+      else process.env.SCIP_LLM_PROVIDER = previousProvider;
+      if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = previousNodeEnv;
+    }
+  });
+});
+
+describe('Optional LLM provider defaults and local Ollama adapter', () => {
+  it('requires explicit provider selection and refuses Ollama in production', async () => {
+    const previousProvider = process.env.SCIP_LLM_PROVIDER;
+    const previousKey = process.env.GEMINI_API_KEY;
+    const previousNodeEnv = process.env.NODE_ENV;
+    try {
+      delete process.env.SCIP_LLM_PROVIDER;
+      process.env.GEMINI_API_KEY = 'test-only-key';
+      process.env.NODE_ENV = 'test';
+      assert.equal(createLlmAdapter().provider, 'none');
+
+      process.env.SCIP_LLM_PROVIDER = 'ollama';
+      process.env.NODE_ENV = 'production';
+      const adapter = new OllamaLlmAdapter();
+      assert.equal(adapter.isConfigured(), false);
+      assert.equal(await adapter.narrate(REQ), null);
+      assert.equal(adapter.lastErrorKind, 'not_configured');
+    } finally {
+      if (previousProvider === undefined) delete process.env.SCIP_LLM_PROVIDER;
+      else process.env.SCIP_LLM_PROVIDER = previousProvider;
+      if (previousKey === undefined) delete process.env.GEMINI_API_KEY;
+      else process.env.GEMINI_API_KEY = previousKey;
+      if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = previousNodeEnv;
+    }
+  });
+
+  it('calls Ollama locally, validates Hindi/English output and falls back on provider errors', async () => {
+    const previousProvider = process.env.SCIP_LLM_PROVIDER;
+    const previousNodeEnv = process.env.NODE_ENV;
+    try {
+      process.env.SCIP_LLM_PROVIDER = 'ollama';
+      process.env.NODE_ENV = 'test';
+      let seenUrl = '';
+      const adapter = new OllamaLlmAdapter({
+        model: 'qwen3:4b',
+        fetchFn: async (url, init) => {
+          seenUrl = url;
+          assert.ok(String(init.body).includes('"stream":false'));
+          return mockRes(200, { message: { content: 'आपकी रिपोर्ट REP-P6-001 अभी सौंपी गई है।' } });
+        },
+      });
+      assert.equal(await adapter.narrate(REQ), 'आपकी रिपोर्ट REP-P6-001 अभी सौंपी गई है।');
+      assert.equal(seenUrl, 'http://127.0.0.1:11434/api/chat');
+      assert.equal(adapter.lastErrorKind, null);
+
+      const unavailable = new OllamaLlmAdapter({
+        fetchFn: async () => mockRes(503, {}),
+      });
+      assert.equal(await unavailable.narrate(REQ), null);
+      assert.equal(unavailable.lastErrorKind, 'provider_unavailable');
+
+      const hallucinated = new OllamaLlmAdapter({
+        fetchFn: async () => mockRes(200, { message: { content: 'Report REP-9999-999 is resolved.' } }),
+      });
+      assert.equal(await hallucinated.narrate(REQ), null);
+      assert.equal(hallucinated.lastErrorKind, 'invalid_output');
+    } finally {
+      if (previousProvider === undefined) delete process.env.SCIP_LLM_PROVIDER;
+      else process.env.SCIP_LLM_PROVIDER = previousProvider;
+      if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = previousNodeEnv;
+    }
   });
 });

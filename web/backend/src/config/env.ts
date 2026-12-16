@@ -287,11 +287,15 @@ export function validateRuntimeConfig(
 
   const hasGeminiApiKey = Boolean(env.GEMINI_API_KEY?.trim());
 
-  const llmProvider = (env.SCIP_LLM_PROVIDER || (hasGeminiApiKey ? 'gemini' : 'none')).trim().toLowerCase();
-  if (!['gemini', 'none', ''].includes(llmProvider)) {
-    errors.push('SCIP_LLM_PROVIDER must be "gemini" or "none" when set.');
+  const llmProvider = (env.SCIP_LLM_PROVIDER || 'none').trim().toLowerCase();
+  if (!['gemini', 'ollama', 'none', ''].includes(llmProvider)) {
+    errors.push('SCIP_LLM_PROVIDER must be "gemini", "ollama", or "none" when set.');
   }
-  const llmModel = (env.SCIP_LLM_MODEL || 'gemini-1.5-flash').trim() || 'gemini-1.5-flash';
+  if (llmProvider === 'ollama' && nodeEnv === 'production') {
+    errors.push('SCIP_LLM_PROVIDER=ollama is only allowed outside production.');
+  }
+  const defaultLlmModel = llmProvider === 'ollama' ? 'qwen3:4b' : 'gemini-3.5-flash-lite';
+  const llmModel = (env.SCIP_LLM_MODEL || defaultLlmModel).trim() || defaultLlmModel;
   const llmTimeoutMs = parseBoundedInt('SCIP_LLM_TIMEOUT_MS', 10_000, 1_000, 30_000);
   const llmMaxOutputTokens = parseBoundedInt('SCIP_LLM_MAX_OUTPUT_TOKENS', 400, 64, 1024);
   const llmMaxConcurrent = parseBoundedInt('SCIP_LLM_MAX_CONCURRENT', 4, 1, 16);

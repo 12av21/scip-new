@@ -861,7 +861,9 @@ export const DEFAULT_SYSTEM_SETTINGS: SystemSettings = {
   autoClusterRadiusMeters: 550,
   autoClusterWindowHours: 48,
   allowCitizenRegistration: true,
-  geminiNarrativeEnabled: Boolean(process.env.GEMINI_API_KEY),
+  geminiNarrativeEnabled:
+    process.env.SCIP_LLM_PROVIDER?.trim().toLowerCase() === 'gemini' &&
+    Boolean(process.env.GEMINI_API_KEY?.trim()),
 };
 
 export const ADMIN_STATES: AdminState[] = [

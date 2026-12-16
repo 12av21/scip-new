@@ -35,6 +35,37 @@ const CATEGORIES: ReportCategory[] = [
   'Noise & Disturbance',
 ];
 
+describe('Timestamp evidence handling', () => {
+  it('does not fabricate current-time proximity when report timestamps are invalid', () => {
+    const invalid = makeReport({ id: 'REP-INVALID-TIME', createdAt: 'not-a-timestamp' });
+    const valid = makeReport({ id: 'REP-VALID-TIME', createdAt: daysAgo(1) });
+    const vectorizer = new TfIdfVectorizer();
+    vectorizer.fit([invalid, valid].map((r) => ({ id: r.id, text: `${r.title} ${r.description} ${r.locationName}` })));
+
+    assert.equal(Number.isNaN(parseEpochMillis(invalid.createdAt)), true);
+    assert.equal(Number.isNaN(calculateTimeDeltaHours(invalid.createdAt, valid.createdAt)), true);
+
+    const matches = findSimilarAndDuplicateReports(vectorizer, invalid, [valid]);
+    assert.equal(matches.topSimilar[0].timeDeltaHours, null);
+    assert.equal(matches.topSimilar[0].isPotentialDuplicate, false);
+    assert.ok(matches.evidence.some((line) => line.includes('timestamp unavailable')));
+    assert.equal(detectIncidentClusters(vectorizer, [invalid, valid]).length, 0);
+  });
+
+  it('does not claim spatial proximity when either report lacks valid coordinates', () => {
+    const target = makeReport({ id: 'REP-INVALID-COORDS', latitude: Number.NaN, longitude: 75.78 });
+    const candidate = makeReport({ id: 'REP-VALID-COORDS', createdAt: target.createdAt });
+    const vectorizer = new TfIdfVectorizer();
+    vectorizer.fit([target, candidate].map((r) => ({ id: r.id, text: `${r.title} ${r.description} ${r.locationName}` })));
+
+    const matches = findSimilarAndDuplicateReports(vectorizer, target, [candidate]);
+    assert.equal(matches.topSimilar[0].distanceMeters, null);
+    assert.equal(matches.topSimilar[0].isPotentialDuplicate, false);
+    assert.equal(Number.isFinite(matches.duplicateProbability), true);
+    assert.ok(matches.evidence.some((line) => line.includes('coordinates were unavailable')));
+  });
+});
+
 let seq = 0;
 function makeReport(overrides: Partial<Report> = {}): Report {
   seq += 1;
@@ -109,7 +140,7 @@ function referenceDetectIncidentClusters(
       if (dist > maxSpatialDistanceMeters) continue;
 
       const timeDelta = calculateTimeDeltaHours(repA.createdAt, repB.createdAt);
-      if (timeDelta > maxTemporalDeltaHours) continue;
+      if (!Number.isFinite(timeDelta) || timeDelta > maxTemporalDeltaHours) continue;
 
       const sim = vectorizer.cosineSimilarity(vectors.get(repA.id)!, vectors.get(repB.id)!);
       const isRelatedDomain =

@@ -134,7 +134,7 @@ Verified over HTTP (test 24) and at service level (tests 2–5, 21–22).
 
 1. **Live Gemini integration is unverified** until an operator provisions
    `GEMINI_API_KEY` (+ `SCIP_LLM_PROVIDER=gemini`) and test 14 runs green
-   against the real API. The default model name (`gemini-1.5-flash`) and the
+   against the real API. The default model name (`gemini-3.5-flash-lite`) and the
    `v1beta` endpoint must be confirmed against current Google availability
    at enablement time; both are env-configurable.
 2. Intent understanding remains deterministic keyword scoring (expanded

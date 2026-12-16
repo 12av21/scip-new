@@ -154,8 +154,8 @@ export interface AIAnalysis {
     reportTitle: string;
     category: ReportCategory;
     similarityScore: number;
-    distanceMeters: number;
-    timeDeltaHours: number;
+    distanceMeters: number | null;
+    timeDeltaHours: number | null;
     matchingTerms: string[];
     isPotentialDuplicate: boolean;
     duplicateScore: number;
