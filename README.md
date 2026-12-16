@@ -217,6 +217,13 @@ Building `web/frontend` (`npm --prefix web/frontend run build`) allows a single 
 - [`docs/SECURITY.md`](docs/SECURITY.md)
 - [`docs/TESTING.md`](docs/TESTING.md)
 
+## Phase 3 Predictive and Intelligence APIs
+
+- `GET /api/v1/operations/analytics/predictive`: deterministic daily, weekly or monthly trend estimates for scoped reports. Supports `granularity`, `category`, `from`, `to`, `limit`, and `includeGeographic`; authorized roles are `officer`, `dept_officer`, `analyst`, `authority`, and `admin`.
+- `GET /api/v1/operations/intelligence-summary`: deterministic English or Hindi administrative summaries. Supports `language`, `granularity`, `category`, `from`, and `to`.
+- Both endpoints use only stored SCIP records, existing hotspot/recurring services, UTC date bucketing and role-scoped data. No Gemini, OpenAI, paid API or laptop-hosted model is used.
+- There is no database schema change. Summary generation is audit logged; dashboard filters are limited to the existing operations roles.
+
 ## 21. Known Limitations
 
 1. **Runtime Database Engine**: PostgreSQL is not installed in the container runtime; `/web/backend` executes the shared schema via Node 22 built-in `node:sqlite` (WAL mode), while `postgresSchema.sql` and `exportPostgresMigration.ts` prepare the manual migration path.

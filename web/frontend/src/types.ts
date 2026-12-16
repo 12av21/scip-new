@@ -424,3 +424,68 @@ export interface VerificationStatusPayload {
     sms: OtpProviderChannelStatus;
   };
 }
+
+export interface PredictiveTrendObservation {
+  periodStart: string;
+  periodEnd: string;
+  actual: number;
+}
+
+export interface CategoryPrediction {
+  category: ReportCategory | 'All categories';
+  observations: PredictiveTrendObservation[];
+  estimatedNextPeriod: number;
+  changePercent: number | null;
+  trend: 'increasing' | 'stable' | 'decreasing' | 'unusual_activity' | 'emerging_issue' | 'insufficient_historical_data';
+  method: 'insufficient_data' | 'moving_average' | 'linear_trend_with_exponential_smoothing';
+  confidence: 'low' | 'medium' | 'high';
+  explanation: string;
+  limitations: string[];
+}
+
+export interface GeographicPrediction {
+  hotspotId: string;
+  category: string;
+  centerLat: number;
+  centerLon: number;
+  radiusMeters: number;
+  currentPeriodReports: number;
+  priorPeriodReports: number;
+  unresolvedReports: number;
+  repeatedIncidentCount: number;
+  changePercent: number | null;
+  risk: 'increasing_risk' | 'stable_risk' | 'decreasing_risk' | 'concentrated_unresolved' | 'insufficient_historical_data';
+  explanation: string;
+}
+
+export interface PredictiveAnalysisPayload {
+  generatedAt: string;
+  granularity: 'day' | 'week' | 'month';
+  predictionPeriod: { start: string; end: string };
+  observationWindow: { start: string; end: string };
+  supportingObservationCount: number;
+  overall: CategoryPrediction;
+  categories: CategoryPrediction[];
+  geographic: GeographicPrediction[];
+  limitations: string[];
+  dataQuality: {
+    reportCount: number;
+    incidentCount: number;
+    datedReportCount: number;
+    geographicReportCount: number;
+  };
+}
+
+export interface IntelligenceSummaryPayload {
+  language: AppLanguage;
+  generatedAt: string;
+  executiveOverview: string;
+  keyFindings: string[];
+  supportingStatistics: Array<{ label: string; value: string }>;
+  geographicObservations: string[];
+  emergingRisks: string[];
+  recommendedActions: string[];
+  confidence: 'low' | 'medium' | 'high';
+  limitations: string[];
+  evidenceReferences: string[];
+}

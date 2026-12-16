@@ -17,10 +17,13 @@ import type {
   Incident,
   IncidentStatus,
   InspectionRecord,
+  IntelligenceSummaryPayload,
+  PredictiveAnalysisPayload,
   Report,
   RiskScore,
   User,
 } from '../types';
+import { REPORT_CATEGORIES } from '../types';
 import { EmptyState, ErrorAlert, FieldError, PriorityBadge, StatusBadge, UrgencyBadge } from '../components/UiPrimitives';
 import { getAllowedIncidentTransitions, validateRequiredText } from '../lib/validation';
 import { DepartmentPerformanceDashboard } from '../components/DepartmentPerformanceDashboard';
@@ -1008,6 +1011,13 @@ export function OperationsAssignmentsPage() {
 export function OperationsAnalyticsPage() {
   const { user } = useAuth();
   const [data, setData] = useState<AnalyticsPayload | null>(null);
+  const [predictive, setPredictive] = useState<PredictiveAnalysisPayload | null>(null);
+  const [summary, setSummary] = useState<IntelligenceSummaryPayload | null>(null);
+  const [granularity, setGranularity] = useState<'day' | 'week' | 'month'>('week');
+  const [summaryLanguage, setSummaryLanguage] = useState<'EN' | 'HI'>('EN');
+  const [categoryFilter, setCategoryFilter] = useState('');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
@@ -1018,8 +1028,25 @@ export function OperationsAnalyticsPage() {
     setLoading(true);
     setError(null);
     try {
-      const payload = await apiRequest<AnalyticsPayload>('/operations/analytics');
+      const params = new URLSearchParams({ granularity });
+      if (categoryFilter) params.set('category', categoryFilter);
+      if (fromDate) params.set('from', fromDate);
+      if (toDate) params.set('to', toDate);
+      const summaryParams = new URLSearchParams({
+        language: summaryLanguage,
+        granularity,
+      });
+      if (categoryFilter) summaryParams.set('category', categoryFilter);
+      if (fromDate) summaryParams.set('from', fromDate);
+      if (toDate) summaryParams.set('to', toDate);
+      const [payload, predictivePayload, summaryPayload] = await Promise.all([
+        apiRequest<AnalyticsPayload>('/operations/analytics'),
+        apiRequest<PredictiveAnalysisPayload>(`/operations/analytics/predictive?${params.toString()}`),
+        apiRequest<IntelligenceSummaryPayload>(`/operations/intelligence-summary?${summaryParams.toString()}`),
+      ]);
       setData(payload);
+      setPredictive(predictivePayload);
+      setSummary(summaryPayload);
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'Unable to load analytics.');
     } finally {
@@ -1087,6 +1114,119 @@ export function OperationsAnalyticsPage() {
       </div>
 
       {error && <ErrorAlert message={error} />}
+
+      <div className="scip-card p-4">
+        <div className="flex flex-wrap items-end gap-3">
+          <label className="text-xs text-slate-600">
+            Period
+            <select className="mt-1 block rounded border border-line px-3 py-2 text-sm" value={granularity} onChange={(event) => setGranularity(event.target.value as 'day' | 'week' | 'month')}>
+              <option value="day">Daily</option>
+              <option value="week">Weekly</option>
+              <option value="month">Monthly</option>
+            </select>
+          </label>
+          <label className="text-xs text-slate-600">
+            Category
+            <select className="mt-1 block min-w-44 rounded border border-line px-3 py-2 text-sm" value={categoryFilter} onChange={(event) => setCategoryFilter(event.target.value)}>
+              <option value="">All categories</option>
+              {REPORT_CATEGORIES.map((category) => <option key={category} value={category}>{category}</option>)}
+            </select>
+          </label>
+          <label className="text-xs text-slate-600">
+            From
+            <input type="date" className="mt-1 block rounded border border-line px-3 py-2 text-sm" value={fromDate} onChange={(event) => setFromDate(event.target.value)} />
+          </label>
+          <label className="text-xs text-slate-600">
+            To
+            <input type="date" className="mt-1 block rounded border border-line px-3 py-2 text-sm" value={toDate} onChange={(event) => setToDate(event.target.value)} />
+          </label>
+          <label className="text-xs text-slate-600">
+            Summary language
+            <select className="mt-1 block rounded border border-line px-3 py-2 text-sm" value={summaryLanguage} onChange={(event) => setSummaryLanguage(event.target.value as 'EN' | 'HI')}>
+              <option value="EN">English</option>
+              <option value="HI">Hindi</option>
+            </select>
+          </label>
+          <button type="button" className="scip-btn-primary px-4 py-2 text-sm" onClick={() => void load()}>
+            Apply
+          </button>
+        </div>
+      </div>
+
+      {predictive && (
+        <div className="grid lg:grid-cols-2 gap-6">
+          <div className="scip-card p-5 space-y-4">
+            <div>
+              <h2 className="text-sm font-semibold text-navy-950">Predictive Trend Analysis</h2>
+              <p className="text-xs text-slate-500 mt-1">
+                Estimated next {predictive.granularity}: {predictive.overall.estimatedNextPeriod} observations
+              </p>
+            </div>
+            <div className="flex h-36 items-end gap-2 border-b border-line pb-2">
+              {predictive.overall.observations.map((observation) => {
+                const max = Math.max(1, ...predictive.overall.observations.map((item) => item.actual));
+                return (
+                  <div key={observation.periodStart} className="flex min-w-2 flex-1 flex-col justify-end" title={`${observation.periodStart.slice(0, 10)}: ${observation.actual}`}>
+                    <div className="text-[10px] text-center text-slate-500">{observation.actual}</div>
+                    <div className="rounded-t bg-teal-brand" style={{ height: `${Math.round((observation.actual / max) * 100)}%` }} />
+                  </div>
+                );
+              })}
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              {predictive.categories.slice(0, 6).map((item) => (
+                <div key={item.category} className="rounded border border-line p-3 text-xs">
+                  <div className="font-semibold text-navy-950">{item.category}</div>
+                  <div className="mt-1 capitalize text-slate-600">{item.trend.replace(/_/g, ' ')}</div>
+                  <div className="mt-1 text-slate-500">Next estimate: {item.estimatedNextPeriod} • {item.confidence} confidence</div>
+                </div>
+              ))}
+            </div>
+            {predictive.geographic.length > 0 && (
+              <div className="grid grid-cols-2 gap-2">
+                {predictive.geographic.slice(0, 4).map((area) => (
+                  <div key={area.hotspotId} className="rounded border border-amber-200 bg-amber-50 p-3 text-xs">
+                    <div className="font-semibold text-navy-950">{area.category} • {area.risk.replace(/_/g, ' ')}</div>
+                    <div className="mt-1 text-slate-600">
+                      {area.currentPeriodReports} current-period • {area.priorPeriodReports} prior-period • {area.unresolvedReports} unresolved
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {summary && (
+            <div className="scip-card p-5 space-y-3">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h2 className="text-sm font-semibold text-navy-950">Deterministic Intelligence Summary</h2>
+                  <p className="text-xs text-slate-500">{summary.generatedAt}</p>
+                </div>
+                <span className="rounded-full bg-slate-100 px-2 py-1 text-[10px] font-semibold text-slate-700">{summary.confidence} confidence</span>
+              </div>
+              <p className="text-sm text-slate-700">{summary.executiveOverview}</p>
+              <ul className="list-disc space-y-1 pl-5 text-xs text-slate-700">
+                {summary.keyFindings.slice(0, 5).map((finding) => <li key={finding}>{finding}</li>)}
+              </ul>
+              {summary.recommendedActions.length > 0 && (
+                <div className="rounded border border-amber-200 bg-amber-50 p-3">
+                  <div className="text-xs font-semibold text-amber-950">Recommended actions</div>
+                  <ul className="mt-1 list-disc space-y-1 pl-5 text-xs text-amber-900">
+                    {summary.recommendedActions.slice(0, 4).map((action) => <li key={action}>{action}</li>)}
+                  </ul>
+                </div>
+              )}
+              {summary.geographicObservations.length > 0 && (
+                <div className="text-xs text-slate-600">
+                  <span className="font-semibold text-navy-950">Geographic observations:</span>{' '}
+                  {summary.geographicObservations.slice(0, 3).join(' ')}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       <DepartmentPerformanceDashboard />
 

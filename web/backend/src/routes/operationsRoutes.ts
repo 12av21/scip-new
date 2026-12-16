@@ -2,6 +2,10 @@ import crypto from 'node:crypto';
 import { Router, type RequestHandler } from 'express';
 import { z } from 'zod';
 import { DepartmentPerformanceService } from '../ai/departmentPerformanceService.js';
+import { HotspotService } from '../ai/hotspotService.js';
+import { IntelligenceSummaryService } from '../ai/intelligenceSummaryService.js';
+import { PredictiveAnalysisService } from '../ai/predictiveAnalysisService.js';
+import { RecurringIssueService } from '../ai/recurringIssueService.js';
 import type { ScipIntelligenceService } from '../ai/intelligenceService.js';
 import { computeExplainableRisk } from '../ai/riskScorer.js';
 import type { ScipStore } from '../db/store.js';
@@ -41,6 +45,35 @@ const PerformanceQuerySchema = z.strictObject({
 }).refine((value) => !(value.from && value.to) || Date.parse(value.from) <= Date.parse(value.to), {
   message: '`from` must be earlier than or equal to `to`.',
   path: ['from'],
+});
+
+export const PredictiveAnalysisQuerySchema = z.strictObject({
+  granularity: z.enum(['day', 'week', 'month']).optional().default('week'),
+  category: z.enum(REPORT_CATEGORY_VALUES).optional(),
+  from: z.string().trim().optional().refine((value) => value === undefined || !Number.isNaN(Date.parse(value))),
+  to: z.string().trim().optional().refine((value) => value === undefined || !Number.isNaN(Date.parse(value))),
+  limit: z.coerce.number().int().min(1).max(20).optional().default(8),
+  includeGeographic: z.enum(['true', 'false']).optional().default('true').transform((value) => value === 'true'),
+}).refine((value) => !(value.from && value.to) || Date.parse(value.from) <= Date.parse(value.to), {
+  message: '`from` must be earlier than or equal to `to`.',
+  path: ['to'],
+}).refine((value) => !(value.from && value.to) || Date.parse(value.to) - Date.parse(value.from) <= 730 * 86_400_000, {
+  message: 'The predictive date range may not exceed 730 days.',
+  path: ['to'],
+});
+
+export const IntelligenceSummaryQuerySchema = z.strictObject({
+  language: z.enum(['EN', 'HI']).optional().default('EN'),
+  category: z.enum(REPORT_CATEGORY_VALUES).optional(),
+  from: z.string().trim().optional().refine((value) => value === undefined || !Number.isNaN(Date.parse(value))),
+  to: z.string().trim().optional().refine((value) => value === undefined || !Number.isNaN(Date.parse(value))),
+  granularity: z.enum(['day', 'week', 'month']).optional().default('week'),
+}).refine((value) => !(value.from && value.to) || Date.parse(value.from) <= Date.parse(value.to), {
+  message: '`from` must be earlier than or equal to `to`.',
+  path: ['to'],
+}).refine((value) => !(value.from && value.to) || Date.parse(value.to) - Date.parse(value.from) <= 730 * 86_400_000, {
+  message: 'The summary date range may not exceed 730 days.',
+  path: ['to'],
 });
 
 const DepartmentCategoryMappingSchema = z.strictObject({
@@ -86,6 +119,10 @@ export function createOperationsRoutes(params: {
   const { db, ai, requireRole } = params;
   const router = Router();
   const performanceService = new DepartmentPerformanceService(db);
+  const predictiveService = new PredictiveAnalysisService();
+  const summaryService = new IntelligenceSummaryService();
+  const hotspotService = new HotspotService();
+  const recurringService = new RecurringIssueService();
 
   router.get(
     '/departments/performance',
@@ -838,6 +875,98 @@ export function createOperationsRoutes(params: {
         clusters,
         modelMetrics,
       });
+    })
+  );
+
+  router.get(
+    '/analytics/predictive',
+    requireRole(...OPS_ROLES),
+    asyncHandler(async (req: AuthenticatedRequest, res) => {
+      const parsed = PredictiveAnalysisQuerySchema.safeParse(req.query);
+      if (!parsed.success) {
+        res.status(400).json({
+          error: 'Invalid predictive analysis filters.',
+          details: formatZodError(parsed.error),
+        });
+        return;
+      }
+      const actor = req.user!;
+      const allReports = await db.listReports();
+      const allIncidents = await db.listIncidents();
+      const reports = await ai.scopeReportsForActor(actor, allReports);
+      const incidents = ai.scopeIncidentsForActor(actor, allIncidents);
+      const recurringIssues = recurringService.identifyRecurringIssues(reports, {
+        category: parsed.data.category,
+        days: 730,
+        limit: 20,
+        minReports: 2,
+      });
+      const result = predictiveService.analyze(reports, incidents, parsed.data, recurringIssues);
+      res.json(result);
+    })
+  );
+
+  router.get(
+    '/intelligence-summary',
+    requireRole(...OPS_ROLES),
+    asyncHandler(async (req: AuthenticatedRequest, res) => {
+      const parsed = IntelligenceSummaryQuerySchema.safeParse(req.query);
+      if (!parsed.success) {
+        res.status(400).json({
+          error: 'Invalid intelligence summary filters.',
+          details: formatZodError(parsed.error),
+        });
+        return;
+      }
+      const actor = req.user!;
+      const allReports = await db.listReports();
+      const allIncidents = await db.listIncidents();
+      const reports = await ai.scopeReportsForActor(actor, allReports);
+      const incidents = ai.scopeIncidentsForActor(actor, allIncidents);
+      const query = parsed.data;
+      const predictions = predictiveService.analyze(reports, incidents, {
+        granularity: query.granularity,
+        category: query.category,
+        from: query.from,
+        to: query.to,
+        limit: 8,
+        includeGeographic: true,
+      });
+      const hotspotQuery = {
+        category: query.category,
+        days: 730,
+        limit: 20,
+        minIndependent: 2,
+        includeUncertain: false,
+      };
+      const { hotspots } = hotspotService.identifyHotspots(reports, hotspotQuery);
+      const recurringIssues = recurringService.identifyRecurringIssues(reports, {
+        category: query.category,
+        days: 730,
+        limit: 20,
+        minReports: 2,
+      });
+      const summary = summaryService.generate({
+        reports,
+        incidents,
+        predictions,
+        hotspots,
+        recurringIssues,
+        language: query.language,
+      });
+      const now = new Date().toISOString();
+      await db.insertAuditLog({
+        id: `AUD-${Date.now()}-${crypto.randomInt(100, 999)}`,
+        action: 'INTELLIGENCE_SUMMARY_GENERATED',
+        module: 'predictive_intelligence',
+        recordId: 'summary',
+        userId: actor.id,
+        userEmail: maskEmail(actor.email),
+        userRole: actor.role,
+        details: `Generated deterministic ${query.language} intelligence summary from ${reports.length} scoped reports and ${incidents.length} scoped incidents`,
+        timestamp: now,
+      });
+      res.json(summary);
     })
   );
 
